@@ -343,6 +343,9 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
     root=root.resolve()
     if progress and not progress.exists(): raise FileNotFoundError(progress)
     c,docs,cards,images,state=load_course(root,progress)
+    _,supplement=synthesis.supplements(root,synthesis.active(root))
+    if supplement['有变动']:
+        warnings.warn('用户的补充或指定目录有变化。请运行 synthesis.py status 核对，本次导出沿用已有整理结果。')
     if not c.get('_map') and docs and not cards and all(
             d.get('transcript') or d.get('exam_text') for d in docs):
         raise ValueError('课次原文已归档。制作学习包请先按章整理并发布章节方案。')

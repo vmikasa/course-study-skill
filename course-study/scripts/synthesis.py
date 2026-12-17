@@ -5,7 +5,7 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
-from course import LESSONS, PROFILE, read, write, ident, inside
+from course import LESSONS, PROFILE, NOTES, NOTES_HEADER, notes_path, read, write, ident, inside
 from delivery import canonical
 from items import ORDER, PRACTICE, classify, merge_items, nonblank
 
@@ -184,6 +184,46 @@ def material(root, folder, meta, src):
     return index
 
 
+def supplements(root, prior):
+    """Local reminders stay separate from the evidence that invalidates a published plan."""
+    previous=(prior or {}).get('supplement_stamp', {})
+    note=inside(root, NOTES)
+    text=note.read_text('utf-8-sig').strip() if note.exists() else ''
+    stamp={}
+    if text and text!=NOTES_HEADER.strip():
+        stamp['notes']=canonical(text)
+    folders=[]
+    affected=[]
+    for name, scope in read(root/PROFILE).get('supplement_dirs', {}).items():
+        folder=Path(name)
+        files={}
+        issue=''
+        try:
+            if not folder.is_dir():
+                issue='目录未建或暂不可用，保留待办'
+            else:
+                for f in sorted(folder.rglob('*')):
+                    rel=f.relative_to(folder)
+                    if any(p.startswith('.') for p in rel.parts) or f.is_symlink() or not f.is_file():
+                        continue
+                    if not f.resolve().is_relative_to(folder.resolve()):
+                        continue
+                    stat=f.stat()
+                    files[rel.as_posix()]=canonical([stat.st_size,stat.st_mtime_ns])
+        except OSError:
+            issue='目录未能完整读取，保留待办'
+        key=canonical(name)
+        before=previous.get(key,{})
+        prior_files=before.get('files',{})
+        stamp[key]=dict(scope=scope,files={canonical(n):v for n,v in files.items()},issue=issue)
+        changed=before!=stamp[key]
+        if changed:
+            affected.extend(scope)
+        folders.append(dict(目录=name,章节=scope,变动=changed,提示=issue,文件数=len(files),
+                            新增或更新=[n for n,v in files.items() if prior_files.get(canonical(n))!=v]))
+    return stamp,dict(文件=NOTES,内容=text,补充目录=folders,有变动=stamp!=previous,涉及章节=unique(affected))
+
+
 def prepare(root, preview=False, chapter=None):
     root=root.resolve()
     meta,src,sig=inputs(root)
@@ -206,7 +246,24 @@ def prepare(root, preview=False, chapter=None):
                 plan['chapters'].append(dict(title=name,coverage='部分',priority='待定',focus='',reason=''))
     # Carry only the reviewed, shareable summary across chapters. Raw student notes stay local.
     plan['exam_info']=(prior or {}).get('exam_info','')
-    name=canonical([sig,prior,plan['mode'],chapter])[:16]
+    notes_path(root)
+    stamp,info=supplements(root,prior)
+    key=[sig,prior,plan['mode'],chapter]
+    if stamp:
+        meta['用户的补充']=info
+        key.append(stamp)
+        # Preparing a different chapter must not consume this chapter's new photos.
+        reviewed=stamp.copy()
+        for row in info['补充目录']:
+            if chapter and row['章节'] and chapter not in row['章节']:
+                folder_key=canonical(row['目录'])
+                previous=(prior or {}).get('supplement_stamp',{})
+                if folder_key in previous:
+                    reviewed[folder_key]=previous[folder_key]
+                else:
+                    reviewed.pop(folder_key)
+        plan['supplement_stamp']=reviewed
+    name=canonical(key)[:16]
     folder=inside(root,HOME/'草稿'/name)
     path=folder/'方案.json'
     if not path.exists():
@@ -217,6 +274,8 @@ def prepare(root, preview=False, chapter=None):
                 lessons=relevant,mode=plan['mode'],changes=changes(prior,sig,src))
     if meta.get('exam_context'):
         report['考试信息']='请核对资料对照中的 exam_context，将可分享的要点整理到方案的 exam_info，注明来源和不确定处。'
+    if stamp or info['有变动']:
+        report['用户的补充']=info
     return report
 
 
@@ -406,8 +465,12 @@ def status(root):
     finished={c['title'] for c in (plan or {}).get('chapters',[]) if c['coverage']=='已整理'}
     pending=unique(n for k,d in src.items() if '/' not in k
                    for n in d.get('chapters',[d.get('chapter')]) if n and n not in finished)
-    return dict(version=canonical(plan) if plan else None, current=bool(plan and plan['inputs']==sig),
-                待整理章节=unique(pending+delta['chapters']), changes=delta)
+    notes_path(root)
+    _,info=supplements(root,plan)
+    return dict(version=canonical(plan) if plan else None,
+                current=bool(plan and plan['inputs']==sig and not info['有变动']),
+                待整理章节=unique(pending+delta['chapters']+info['涉及章节']),
+                用户的补充=info,changes=delta)
 
 
 if __name__=='__main__':

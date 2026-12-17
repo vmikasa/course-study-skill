@@ -12,6 +12,8 @@ import uuid
 from pathlib import Path
 
 PROFILE = '00_课程档案/course.json'
+NOTES = '00_课程档案/用户的补充.md'
+NOTES_HEADER = '# 用户的补充\n'
 LESSONS = '05_备考证据与复核'
 OUT = '07_综合复习资料'
 GROUPS = {
@@ -52,6 +54,36 @@ def ident(value):
         raise ValueError(f'无效编号 {value!r}')
     return value
 
+def notes_path(root):
+    """New and existing courses use the same private, user-editable file."""
+    path = inside(root, NOTES)
+    if not path.exists():
+        try:
+            with path.open('x', encoding='utf-8') as stream:
+                stream.write(NOTES_HEADER)
+        except FileExistsError:
+            pass
+    return path
+
+def notes(root, add=None, folder=None, chapter=None):
+    cfg = read(root/PROFILE)
+    path = notes_path(root)
+    if folder is not None:
+        # Register only a directory specified by the user. Never interpret paths in prose.
+        folder = (root/folder).resolve()
+        if root.resolve().is_relative_to(folder) or folder.is_file():
+            raise ValueError('请指定单独的补充资料目录，可以是尚未创建的子目录')
+        folders = cfg.setdefault('supplement_dirs', {})
+        key = str(folder)
+        folders[key] = list(dict.fromkeys(folders.get(key, []) + (chapter or [])))
+        write(root/PROFILE, cfg)
+    elif chapter:
+        raise ValueError('--chapter 用于指定 --folder 对应的章节')
+    if add and add.strip():
+        with path.open('a', encoding='utf-8') as stream:
+            stream.write('\n' + add.strip() + '\n')
+    return path
+
 def init(root, name, goal='A'):
     if goal not in ('A','B','C'):
         raise ValueError('交付目标须为 A、B 或 C')
@@ -60,6 +92,7 @@ def init(root, name, goal='A'):
     inside(root,LESSONS).mkdir(parents=True,exist_ok=True)
     write(root/PROFILE,dict(id=uuid.uuid4().hex,name=name,settings=dict(DEFAULT,output_goal=goal),profile={},
                            inventory=[],sources=[],notices=[],outline='',limitations=[]))
+    notes_path(root)
     return root/PROFILE
 
 def probe(path):
@@ -72,6 +105,8 @@ def probe(path):
 
 def scan(source, skip=None):
     for item in sorted(source.rglob('*') if source.is_dir() else [source]):
+        if item.name==Path(NOTES).name:
+            continue
         if not item.is_file() or item.is_symlink() or (skip and item.resolve().is_relative_to(skip.resolve())):
             continue
         if any(part.startswith('.') for part in item.relative_to(source.parent if source.is_file() else source).parts):
@@ -155,6 +190,11 @@ if __name__=='__main__':
     p.add_argument('root',type=Path)
     p.add_argument('name')
     p.add_argument('--goal',choices=list('ABC'),default='A')
+    p=s.add_parser('notes',help='查看或追加本地补充，登记补拍目录')
+    p.add_argument('root',type=Path)
+    p.add_argument('--add')
+    p.add_argument('--folder',type=Path)
+    p.add_argument('--chapter',action='append')
     p=s.add_parser('scan')
     p.add_argument('source',type=Path)
     p=s.add_parser('archive')
@@ -166,6 +206,10 @@ if __name__=='__main__':
     check.add_argument('--workspace',type=Path)
     a=cli.parse_args()
     if a.cmd=='init': print(init(a.root,a.name,a.goal))
+    if a.cmd=='notes':
+        path=notes(a.root,a.add,a.folder,a.chapter)
+        print(path)
+        print(path.read_text('utf-8-sig'))
     if a.cmd=='archive': print(archive(a.root,a.source,a.mode))
     if a.cmd=='scan': print(json.dumps(list(scan(a.source)),ensure_ascii=False,indent=2))
     if a.cmd=='doctor': print(json.dumps(doctor(a.config,a.workspace),ensure_ascii=False,indent=2))
