@@ -204,6 +204,8 @@ def prepare(root, preview=False, chapter=None):
         for name in names:
             if name not in present:
                 plan['chapters'].append(dict(title=name,coverage='部分',priority='待定',focus='',reason=''))
+    # Carry only the reviewed, shareable summary across chapters. Raw student notes stay local.
+    plan['exam_info']=(prior or {}).get('exam_info','')
     name=canonical([sig,prior,plan['mode'],chapter])[:16]
     folder=inside(root,HOME/'草稿'/name)
     path=folder/'方案.json'
@@ -211,8 +213,11 @@ def prepare(root, preview=False, chapter=None):
         write(path,plan)
     index=material(root,folder,meta,src)
     relevant=[k for k,v in index.items() if not chapter or chapter in v['chapters']]
-    return dict(draft=str(path),sources=str(folder/'资料对照.json'),chapter=chapter,
+    report=dict(draft=str(path),sources=str(folder/'资料对照.json'),chapter=chapter,
                 lessons=relevant,mode=plan['mode'],changes=changes(prior,sig,src))
+    if meta.get('exam_context'):
+        report['考试信息']='请核对资料对照中的 exam_context，将可分享的要点整理到方案的 exam_info，注明来源和不确定处。'
+    return report
 
 
 def related(report, prev, src):
@@ -346,7 +351,12 @@ def assemble(plan, src):
         raise ValueError('未归入课程的课次或条目 '+', '.join(sorted(set(src)-covered)))
     if any(name not in used_chapters and c['coverage']!='缺资料' for name,c in chapter_map.items()):
         raise ValueError('空章请标注缺资料，或补充知识点')
-    return dict(overview=plan['overview'],chapters=list(chapter_map.values()),topics=list(topics.values())),items
+    course=dict(overview=plan['overview'],chapters=list(chapter_map.values()),topics=list(topics.values()))
+    if not isinstance(plan.get('exam_info',''),str):
+        raise ValueError('exam_info 须为可分享的考试信息文字')
+    if nonblank(plan.get('exam_info')):
+        course['exam_info']=plan['exam_info'].strip()
+    return course,items
 
 
 def validate(root, plan):

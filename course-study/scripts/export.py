@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import re
+import warnings
 import zipfile
 import synthesis
 import exam
@@ -15,12 +16,12 @@ from course import PROFILE, LESSONS, OUT, read, write, ident, inside, digest
 from items import GRADES, ORDER, PRACTICE, classify, major, merge_items, revision, nonblank
 
 ASSETS=Path(__file__).resolve().parents[1]/'assets'
-GUIDE="""请打开课程包，按根目录 START_HERE.md 带我学。先说出课名、实际读到的内容和一个可核实的细节。只有通知时直接说明，别虚构章节或问题。
+GUIDE="""请打开课程包，按根目录 START_HERE.md 带我学。先读考试信息.md 和课程总览.md，说出课名、已知的考试要求和待核之处。只有通知时直接说明，别虚构章节或问题。
 
-无法打开 ZIP 时，请先手动解压，提供 START_HERE.md、课程总览.md、当前章教学资料和关键原图。
+无法打开 ZIP 时，请先手动解压，提供 START_HERE.md、考试信息.md、课程总览.md、当前章教学资料、会话接力和关键原图。
 同一门课可在一个项目保留一份课程包，每章新开一段对话。项目说明可复制下面一段。
 
-请从我指定的章节开始。先读 START_HERE.md、课程总览和对应章的教学资料，核实本次能读到的范围。结合最新进度、剩余分钟数和掌握情况排出本轮题单。先列出可能暂缓的内容和影响，征得我同意。按需逐题带学或闭卷练习。结束时按本章会话接力.md 给我进度增量和下一次的开场提示。
+请从我指定的章节开始。先读 START_HERE.md、考试信息.md、课程总览和对应章的教学资料。结合我后来补充的通知、最新进度、剩余分钟数和掌握情况排出本轮题单。先列出可能暂缓的内容和影响，征得我同意。按需逐题带学或闭卷练习。结束时按本章会话接力.md 给我进度增量和下一次的开场提示。
 
 换会话请带上最新进度或交接摘要。静态课程包中的进度是导出时的快照。可从离线手册导出最新进度，也可将各章单独产生的进度增量依次导入手册。
 """
@@ -200,6 +201,24 @@ def chapter_heading(section):
             ('\n\n练习提示　'+section['practice_tip'] if section.get('practice_tip') else ''))
 
 
+def exam_brief(c):
+    """Only publish the approved summary and notices, never the raw exam_context."""
+    summary=(c.get('_map') or {}).get('exam_info')
+    lines=['# '+c['name']+' · 考试信息']
+    if summary:
+        lines+=['## 备考摘要',summary]
+    if c['notices']:
+        lines+=['## 课程通知',*c['notices']]
+    if not summary and not c['notices']:
+        lines.append('本包没有单独整理的考试要求。可回查章节依据，未提及的内容不能据此排除。')
+    profile=c.get('profile')
+    if not summary and isinstance(profile,dict) and profile.get('exam_context'):
+        warnings.warn('本地有考试背景，方案未提供 exam_info。请整理可分享的要点后重新发布，私人记录未自动打包。')
+    lines.append('往年题、随堂测试和练习题型不能直接当作本届安排。若收到更新的通知，请核对日期和适用范围。')
+    lines.append('回到[课程总览](课程总览.md)查看各章依据。')
+    return '\n\n'.join(lines)+'\n'
+
+
 def chapter_files(files,c,docs,cards,package):
     roadmap=c.get('_map')
     topics=roadmap['topics'] if roadmap else []
@@ -214,7 +233,8 @@ def chapter_files(files,c,docs,cards,package):
         names=synthesis.unique(names+[n for card in cards.values() for n in card['chapters']])
         sections=[dict(title=n) for n in names]
     paths={sec['title']:f'章节/{i:02d}/教学资料.md' for i,sec in enumerate(sections,1)}
-    overview=[f"# {c['name']}",c['outline']]
+    files['考试信息.md']=exam_brief(c)
+    overview=[f"# {c['name']}",'[考试信息与通知](考试信息.md)',c['outline']]
     if formal:
         overview.append(exam.guide([x for x in cards.values() if major(x)]))
     if roadmap:
@@ -252,7 +272,7 @@ def chapter_files(files,c,docs,cards,package):
     for sec in sections:
         name=sec['title']
         ref=paths[name]
-        body=['# '+name]
+        body=['# '+name,'[全课考试信息](../../考试信息.md)']
         if formal:
             scoped=[v for v in cards.values() if major(v) and name in v['chapters']]
             files[ref.replace('教学资料.md','会话接力.md')]=sprint.handoff(c['id'],name,scoped)

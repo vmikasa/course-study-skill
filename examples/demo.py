@@ -19,6 +19,8 @@ def demo(root):
     course.init(root, "湖畔观测站 · 统计学入门")
     profile = course.read(root / course.PROFILE)
     profile["outline"] = "两节虚构课堂，演示从原话到复习题的完整资料结构。"
+    profile["notices"] = ["模拟通知（6 月 8 日）　本次小测考第一章，计算 10 分，简答 5 分。"]
+    profile["profile"]["exam_context"] = "同学记得还要画图，未经确认。"
     course.write(root / course.PROFILE, profile)
     lessons = [
         ("L01", "典型值", "00:03:10 五天降水量依次是 6、3、4、52、5 毫米。先算均值和中位数。\n"
@@ -40,6 +42,11 @@ def demo(root):
     draft = Path(synthesis.prepare(root)["draft"])
     plan = course.read(draft)
     plan["overview"] = "用两节模拟课练习选择统计量、解释异常值和读图。所有课堂发言和题目均为虚构。"
+    plan["exam_info"] = (
+        "本次小测范围与分值见下方模拟通知。\n\n"
+        "课堂提醒（L01 00:04:20）　选出典型值后还要解释理由。\n\n"
+        "待核　学生记得可能要画图。L02 00:08:40 讲的是读图，不能据此认定要手绘。"
+    )
     plan["chapters"][0].update(
         priority="先学", focus="均值、中位数与异常值", reason="两次课都用到了同一组观测值。",
         practice_tip="先闭卷做 Q01，再用 Q02 检查自己能否解释一个极端值的影响。")

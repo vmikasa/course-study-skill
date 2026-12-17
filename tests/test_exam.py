@@ -131,7 +131,8 @@ class Exam(unittest.TestCase):
         self.assertNotIn('私有内容',str(data))
         self.p['inputs']=read(path)['inputs']
         self.publish()
-        out=create(self.root)
+        with self.assertWarnsRegex(UserWarning,'exam_info'):
+            out=create(self.root)
         with zipfile.ZipFile(next(out.glob('*.zip'))) as z:
             for n in z.namelist():
                 for raw in ['一句常用语','私有内容','不确定考哪几种题']:
@@ -139,6 +140,56 @@ class Exam(unittest.TestCase):
         profile['profile']['teacher_cues'].append('新补充')
         write(self.root/PROFILE,profile)
         self.assertIn('统计',syn.prepare(self.root)['changes']['chapters'])
+
+    def test_exam_handoff_is_curated_and_portable(self):
+        cfg=read(self.root/PROFILE)
+        notice='6 月 8 日课程通知　第一章简答 5 分。'
+        cfg['notices']=[notice]
+        cfg['profile'].update(exam_context='私人聊天记录：某同学猜会要求画图',teacher_cues='私人口头禅')
+        write(self.root/PROFILE,cfg)
+        report=syn.prepare(self.root)
+        self.p['inputs']=read(Path(report['draft']))['inputs']
+        brief='往年有计算题（课堂 00:10）。\n\n学生回忆可能要求画图，待核。'
+        self.p['exam_info']=brief
+        self.publish()
+        for mode in 'ABC':
+            out=create(self.root,package=mode)
+            with zipfile.ZipFile(next(out.glob('*.zip'))) as z:
+                page=z.read('考试信息.md').decode()
+                self.assertIn(notice,page)
+                self.assertIn(brief,page)
+                for file in ('START_HERE.md','课程总览.md','章节/01/教学资料.md'):
+                    self.assertIn('考试信息.md',z.read(file).decode())
+                for name in z.namelist():
+                    for private in ('私人聊天记录','私人口头禅'):
+                        self.assertNotIn(private.encode(),z.read(name))
+            self.assertIn('考试信息.md',(out/'如何开始学习.txt').read_text('utf8'))
+        next_plan=read(Path(syn.prepare(self.root,chapter='后续章')['draft']))
+        self.assertEqual(next_plan['exam_info'],brief)
+        self.p['exam_info']='6 月 10 日老师更正　画图可选。'
+        self.publish()
+        revised=create(self.root,package='C')
+        self.assertNotEqual(out,revised)
+        with zipfile.ZipFile(next(revised.glob('*.zip'))) as z:
+            self.assertIn('画图可选',z.read('考试信息.md').decode())
+            self.assertNotIn(brief,z.read('考试信息.md').decode())
+        with zipfile.ZipFile(next(out.glob('*.zip'))) as z:
+            self.assertIn(brief,z.read('考试信息.md').decode())
+
+    def test_exam_handoff_works_with_only_notices_or_legacy_plan(self):
+        self.p.pop('exam_info',None)
+        self.publish()
+        with zipfile.ZipFile(next(create(self.root).glob('*.zip'))) as z:
+            self.assertIn('考试信息.md',z.namelist())
+            self.assertNotIn('平均数',z.read('考试信息.md').decode())
+        r=self.root/'notice'
+        init(r,'通知示例')
+        cfg=read(r/PROFILE)
+        cfg['notices']=['本届闭卷。范围以后续通知为准。']
+        write(r/PROFILE,cfg)
+        with zipfile.ZipFile(next(create(r).glob('*.zip'))) as z:
+            self.assertIn(cfg['notices'][0],z.read('考试信息.md').decode())
+            self.assertFalse(any(n.startswith('章节/') for n in z.namelist()))
 
     def test_chapter_at_a_time(self):
         r=self.root/'new'
