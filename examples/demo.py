@@ -1,0 +1,90 @@
+"""Build a fictional, ready-to-use exam handout. No models or network required."""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "course-study/scripts"), str(ROOT / "tests")]
+
+import course
+import evidence
+import export
+import synthesis
+from sample import png  # Reuse the five-column illustration from the synthetic tests.
+
+
+def demo(root):
+    root = root.resolve()
+    root.mkdir(parents=True, exist_ok=False)
+    chapter = "第一章　描述统计"
+    course.init(root, "湖畔观测站 · 统计学入门")
+    profile = course.read(root / course.PROFILE)
+    profile["outline"] = "两节虚构课堂，演示从原话到复习题的完整资料结构。"
+    course.write(root / course.PROFILE, profile)
+    lessons = [
+        ("L01", "典型值", "00:03:10 五天降水量依次是 6、3、4、52、5 毫米。先算均值和中位数。\n"
+         "00:04:20 这次要会解释哪一个更能反映典型的一天。只写数值可不够。\n"
+         "00:06:30 如果观测天数是偶数，排序后要取中间两项的平均值。",
+         "00:04:20 注意题目问的是典型水平，答题时还要解释选择。"),
+        ("L02", "变化与读图", "00:01:12 上节课的 52 换成 520，你能不重新求和就看出均值变了多少吗？\n"
+         "00:08:40 这是另一周的柱形图。注意共同基线，留意纵轴有没有刻度。\n"
+         "00:10:20 极差等于最大值减最小值，今天顺带了解一下。",
+         "00:01:12 追问单个观测值变化的影响。00:08:40 柱形图与第一节的数据不同。"),
+    ]
+    for key, title, text, marks in lessons:
+        course.write(root / course.LESSONS / (key + ".json"), dict(
+            id=key, title=title, chapters=[chapter], exam_text=text, marks=marks))
+
+    chart = "02_课件与教材/另一周的观测.png"
+    course.write(root / chart, png())
+    evidence.see(root, chart, "从左数第四根最高。五根柱有共同基线，纵轴没有数值。")
+    draft = Path(synthesis.prepare(root)["draft"])
+    plan = course.read(draft)
+    plan["overview"] = "用两节模拟课练习选择统计量、解释异常值和读图。所有课堂发言和题目均为虚构。"
+    plan["chapters"][0].update(
+        priority="先学", focus="均值、中位数与异常值", reason="两次课都用到了同一组观测值。",
+        practice_tip="先闭卷做 Q01，再用 Q02 检查自己能否解释一个极端值的影响。")
+
+    def task(i, level, title, kind, question, answer, points, basis, refs, minutes, **extra):
+        return dict(id=f"K{i}", qid=f"Q{i:02}", title=title, level=level,
+                    method="闭卷试答", type=kind, goal=points[-1], question=question, answer=answer,
+                    points=points, basis=basis, evidence=refs, forecast="推断",
+                    sprint=dict(minutes=minutes), **extra)
+
+    cards = [
+        task(1, "S", "选择典型值", "计算＋简答",
+             "五天降水量为 6、3、4、52、5 mm。求均值和中位数。哪个更能代表典型的一天？为什么？",
+             "均值为 70 ÷ 5 = 14 mm。排序得 3、4、5、6、52，中位数为 5 mm。"
+             "52 mm 拉高了均值，中位数受这一极端读数的影响较小，更能代表这五天的典型水平。",
+             ["算出均值并标明单位", "先排序再取中位数", "结合极端读数说明选择"],
+             "老师强调还要解释选择，第二次课又改变了最大读数。", ["L01 00:03:10", "L01 00:04:20", "L02 00:01:12"], 4,
+             teacher_hints=["只写数值可不够。"], pitfall="不要直接把原始顺序中第三个数当作中位数。"),
+        task(2, "A+", "替换单个读数", "计算",
+             "把 6、3、4、52、5 mm 中的 52 换成 520，均值增加多少？中位数怎么变？",
+             "均值增加 (520 − 52) ÷ 5 = 93.6 mm。最大值仍在末位，中位数仍为 5 mm。",
+             ["把总量的变化除以观测次数", "说明为什么中位数不变"],
+             "第二次课追问了这个变式。", ["L01 00:03:10", "L02 00:01:12"], 3),
+        task(3, "A", "偶数个观测值", "计算",
+             "求 8、2、4、6 的中位数。", "排序得 2、4、6、8，中位数为 (4 + 6) ÷ 2 = 5。",
+             ["按大小排序", "取中间两项的平均值"], "课上专门补充了偶数情形。", ["L01 00:06:30"], 2),
+        task(4, "A", "判断图表信息", "读图",
+             "打开课件图。哪天的降水量最大？能读出当天的毫米数吗？",
+             "第四天。五根柱共用基线，第四根最高。纵轴没有数值刻度，无法确定具体毫米数。",
+             ["看共同基线并比较柱高", "判断图中能否读出数值"],
+             "课堂提醒留意纵轴。", ["L02 00:08:40"], 2,
+             images=[dict(path=chart, caption="第二课 · 另一周连续五天的降水量，从左至右按日期排列")]),
+        task(5, "B", "极差", "填空", "6、3、4、52、5 mm 这组读数的极差为多少？",
+             "52 − 3 = 49 mm。", ["用最大值减最小值"], "老师说顺带了解。", ["L01 00:03:10", "L02 00:10:20"], 1),
+    ]
+    cards[0]["sprint"].update(brief_minutes=2, brief="均值 14 mm，中位数 5 mm。52 mm 拉高均值，选中位数更有代表性。")
+    plan["topics"] = [dict(id="T1", title="降水量分析", sources=["L01", "L02"],
+                           chapters=[chapter], cards=cards)]
+    course.write(draft, plan)
+    synthesis.publish(root, draft)
+    evidence.reconcile(root, "K4", "仅图", "虚构示例，无原始音频。", "按共同基线比较，未标数值。")
+    return export.create(root)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit("python examples/demo.py <新目录>")
+    print(demo(Path(sys.argv[1])))

@@ -1,0 +1,4 @@
+interface:
+  display_name: "课程备考助手"
+  short_description: "逐课保留课堂原文，每完成一章就整合、独立审查并更新 AI 带学包和答题手册"
+  default_prompt: "使用 $course-study 盘点我的课程资料。逐课保留原文和线索，每讲完一章就通读相关课次，预测考试重点，独立审查并更新带学包和考前答题手册。"

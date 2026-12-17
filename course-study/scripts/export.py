@@ -1,0 +1,459 @@
+"""Render a reviewed, allowlisted course snapshot. Never package the source tree."""
+import argparse
+import base64
+import hashlib
+import io
+import json
+import re
+import zipfile
+import synthesis
+import exam
+import sprint
+from pathlib import Path
+from evidence import verified_note, check_correction
+from course import PROFILE, LESSONS, OUT, read, write, ident, inside, digest
+from items import GRADES, ORDER, PRACTICE, classify, major, merge_items, revision, nonblank
+
+ASSETS=Path(__file__).resolve().parents[1]/'assets'
+GUIDE="""请打开课程包，按根目录 START_HERE.md 带我学。先说出课名、实际读到的内容和一个可核实的细节。只有通知时直接说明，别虚构章节或问题。
+
+无法打开 ZIP 时，请先手动解压，提供 START_HERE.md、课程总览.md、当前章教学资料和关键原图。
+同一门课可在一个项目保留一份课程包，每章新开一段对话。项目说明可复制下面一段。
+
+请从我指定的章节开始。先读 START_HERE.md、课程总览和对应章的教学资料，核实本次能读到的范围。结合最新进度、剩余分钟数和掌握情况排出本轮题单。先列出可能暂缓的内容和影响，征得我同意。按需逐题带学或闭卷练习。结束时按本章会话接力.md 给我进度增量和下一次的开场提示。
+
+换会话请带上最新进度或交接摘要。静态课程包中的进度是导出时的快照。可从离线手册导出最新进度，也可将各章单独产生的进度增量依次导入手册。
+"""
+def sha(x):
+    return hashlib.sha256(x).hexdigest()
+
+def safe(s):
+    return re.sub(r'[\x00-\x1f<>:"/\\|?*]', '_',s)[:74].strip(' .') or '课程'
+
+def validate_progress(p,cid):
+    if p.get('delta') is True:
+        raise ValueError('请在离线手册先合并章节增量，再导出完整进度。')
+    if p.get('course')!=cid or p.get('version')!=1 or not isinstance(p.get('items'),dict):
+        raise ValueError('不匹配的课程或进度格式')
+    for k,obj in p['items'].items():
+        ident(k)
+        if not isinstance(obj,dict) or obj.get('state','') not in ('','掌握','未掌握'):
+            raise ValueError('进度项格式异常')
+    return p
+
+def load_course(root,progress=None):
+    root=root.resolve()
+    c=read(root/PROFILE)
+    plan=synthesis.active(root)
+    c.pop('_map',None)
+    ident(c['id'])
+    docs=[]
+    cards={}
+    images={}
+    seen=set()
+    sources={}
+    notices=c.get('notices',[])
+    if not isinstance(notices,list) or not all(nonblank(x) for x in notices):
+        raise ValueError('课程通知须为非空文字列表')
+    for f in sorted((root/LESSONS).glob('*.json')):
+        doc=read(f)
+        key=ident(doc['id'])
+        if key in seen: raise ValueError('课次编号重复')
+        seen.add(key)
+        doc.setdefault('chapter',doc.get('title'))
+        if not all(nonblank(doc.get(k)) for k in ('title','chapter')):
+            raise ValueError(key+' 缺标题或章节')
+        doc.setdefault('content','')
+        # Only an explicitly linked edition is eligible. Never scan the private raw archive.
+        doc.pop('_handout',None)
+        if 'transcript' in doc:
+            from integrate import approved, handout
+            doc['_handout']=handout(approved(root,key,doc['transcript']))
+        if not isinstance(doc['content'],str) or not isinstance(doc.get('cards',[]),list):
+            raise ValueError(key+' 讲义或条目格式有误')
+        if not doc.get('cards') and not doc['content'].strip() and not doc.get('_handout') and not nonblank(doc.get('exam_text')):
+            raise ValueError(key+' 缺材料或可整理的条目')
+        doc['linked']=[]
+        docs.append(doc)
+        for item in doc.get('cards',[]):
+            k=ident(item['id'])
+            if k in doc['linked']: raise ValueError(k+' 在同一课次重复')
+            sources.setdefault(k,[]).append((doc,item))
+            doc['linked'].append(k)
+    if plan and plan.get('mode')==exam.MODE:
+        linked={ref.split('/')[0] for t in plan['topics'] for ref in t['sources']}
+        # A lecture need not yield a question. Keep its source if the chapter is in this edition.
+        scope={ch['title'] for ch in plan['chapters'] if ch['coverage']!='缺资料'}
+        docs=[d for d in docs if d['id'] in linked or
+              (scope.intersection(synthesis.chapters({},d)) and
+               (d.get('_handout') or nonblank(d.get('exam_text'))))]
+    prepared={}
+    if plan is not None:
+        c['_map'],resolved=synthesis.validate(root,plan)
+        by_lesson={doc['id']:doc for doc in docs}
+        for doc in docs: doc['linked']=[]
+        for k,(item,topic,refs,scope) in resolved.items():
+            lessons=synthesis.unique(r.split('/')[0] for r in refs)
+            for lid in lessons: by_lesson[lid]['linked'].append(k)
+            prepared[k]=(item,dict(chapter=scope[0],chapters=scope,
+                                    lessons=lessons,topic=topic['id'],sources=refs))
+    else:
+        if len(docs)>1:
+            c['limitations']=[*c['limitations'],'课次汇编预览，尚未综合全课的重复考点、冲突和章节优先级。']
+        for k,records in sources.items():
+            names=synthesis.unique(n for d,it in records for n in synthesis.chapters(it,d))
+            item=merge_items([{k:v for k,v in it.items() if k not in ('chapter','chapters')}
+                              for doc,it in records])
+            prepared[k]=(item,dict(chapter=names[0],chapters=names,lessons=[d['id'] for d,_ in records]))
+    for k,(item,location) in prepared.items():
+        kind,level=classify(item)
+        if kind==PRACTICE or item.get('qid'): ident(item.get('qid'))
+        card={name:item[name] for name in ('id','qid','title','method','goal','basis','question',
+              'answer','type','evidence','reminder','detail','pending','exclusion','exam','content','points','cue','pitfall','variant','sprint') if name in item}
+        card.update(kind=kind,level=level,images=[])
+        if c.get('_map',{}).get('exam'):
+            card['forecast']=c['_map']['exam']['decisions'][k]
+            linked=item.get('teacher_hints') or c['_map']['exam']['teacher_hints'].get(k)
+            if linked:
+                card['teacher_hints']=linked
+        check_correction(root,item)
+        if item.get('images'):
+            note=verified_note(root,item) if c['settings']['visuals'] else '未进行独立核图。'
+            if note: card['basis']=(card.get('basis','')+'　'+note).strip()
+        for img in item.get('images',[]):
+            src=inside(root,img['path'])
+            ext=src.suffix.lower()
+            if ext not in ('.png','.jpg','.jpeg','.webp') or not img['caption'].strip():
+                raise ValueError('请使用有图意说明的 PNG、JPEG 或 WebP')
+            data=src.read_bytes()
+            if not (data.startswith((b'\x89PNG',b'\xff\xd8')) or data[8:12]==b'WEBP'):
+                raise ValueError('图片文件无效')
+            ref=sha(data)[:20]+ext
+            images[ref]=data
+            figure = dict(ref=ref,caption=img['caption'])
+            if nonblank(img.get('text')):
+                figure['text'] = img['text'].strip()
+            card['images'].append(figure)
+        card['revision']=revision(card)
+        card.update(location)
+        cards[k]=card
+    if not docs and not notices: raise ValueError('还没有课程材料或通知')
+    corrections=root/LESSONS/'evidence'/'corrections'
+    if any(p.stem not in cards for p in corrections.glob('*.json')):
+        raise ValueError('有核听记录的题目已移除或更名，请先核对关联')
+    qids=[v['qid'] for v in cards.values() if v.get('qid')]
+    if len(set(qids))!=len(qids): raise ValueError('题号重复')
+    progress=progress or root/'00_课程档案/进度.json'
+    state=validate_progress(read(progress),c['id']) if progress.exists() else dict(course=c['id'],version=1,items={})
+    return c,docs,cards,images,state
+
+def ranked(cards,state,personal):
+    def key(v):
+        entry=state['items'].get(v['id'],{})
+        stale=bool(entry and entry.get('revision')!=v['revision'])
+        weak=stale or entry.get('wrong') or entry.get('state')=='未掌握'
+        return (ORDER.index(v['level']),0 if personal and weak else 1)
+    return sorted(cards.values(),key=key)
+
+def describe(x,depth,links=True):
+    label=x['level'] if x['kind']==PRACTICE else x['kind']+' · '+x['level']
+    lines=[f"### {label} · {x['title']} 〔{x['id']}〕"]
+    learning=' · '.join(x[k] for k in ('method','goal') if x.get(k))
+    if learning: lines.append(learning)
+    if x.get('sprint') and 'minutes' in x['sprint']:
+        lines.append(sprint.time_label(x))
+    if x.get('content'): lines.append(x['content'])
+    if x.get('forecast') in ('支持','推断'): lines.append('**分级依据**　'+('综合推断' if x['forecast']=='推断' else '有出题线索'))
+    if x.get('exam'): lines.append('**考试判断**　'+x['exam'])
+    if x.get('basis'): lines.append('**依据**　'+x['basis'])
+    if x.get('teacher_hints'):
+        lines.append('**课堂命题提示**　'+'　'.join(x['teacher_hints']))
+    if x.get('exclusion'): lines.append('仅明确排除　'+x['exclusion'])
+    if x.get('pending'): lines.append('待核　'+x['pending'])
+    if x['kind']!=PRACTICE and x.get('question'): lines.append(x['question'])
+    if depth!='A':
+        if x['kind']==PRACTICE:
+            lines.append(exam.practice_text(x))
+        elif x.get('answer'): lines.append('已有材料　'+x['answer'])
+        if x.get('reminder'): lines.append('教师提醒　'+x['reminder'])
+        for im in x['images']:
+            lines.append(f"![{im['caption']}](../图片/{im['ref']})" if links else im['caption'])
+            if im.get('text'): lines.append(im['text'])
+        if depth=='C' and x.get('detail'): lines.append(x['detail'])
+    if x.get('decision') and depth!='A': lines.append('综合判断　'+x['decision'])
+    if x.get('topic'): lines.append('知识点　'+x['topic']+'　'+' / '.join(x['chapters'])+'　来源课次　'+'、'.join(x['lessons']))
+    if x['evidence']: lines.append('依据位置　'+'　/ '.join(x['evidence']))
+    return '\n\n'.join(lines)+'\n'
+
+
+def supplemental(course,docs):
+    blocks=[dict(title='课程通知',text=x) for x in course['notices']]
+    blocks.extend(dict(title=d['title'],text=d['content']) for d in docs
+                  if d['content'].strip() and not d['linked'])
+    return blocks
+
+
+
+def chapter_heading(section):
+    return (f"**{section['title']} · {section['priority']}**　{section['coverage']}\n\n"
+            f"{section['focus']}\n\n复习依据　{section['reason']}"+
+            ('\n\n练习提示　'+section['practice_tip'] if section.get('practice_tip') else ''))
+
+
+def chapter_files(files,c,docs,cards,package):
+    roadmap=c.get('_map')
+    topics=roadmap['topics'] if roadmap else []
+    formal=bool(roadmap and roadmap.get('exam'))
+    def eligible(x):
+        return not formal or major(x) or x.get('forecast')=='待核' or x['kind']=='待查问题'
+    if roadmap:
+        sections=roadmap['chapters']
+        files['知识点与章节.json']=json.dumps(roadmap,ensure_ascii=False,indent=2)
+    else:
+        names=synthesis.unique(n for d in docs for n in synthesis.chapters({},d))
+        names=synthesis.unique(names+[n for card in cards.values() for n in card['chapters']])
+        sections=[dict(title=n) for n in names]
+    paths={sec['title']:f'章节/{i:02d}/教学资料.md' for i,sec in enumerate(sections,1)}
+    overview=[f"# {c['name']}",c['outline']]
+    if formal:
+        overview.append(exam.guide([x for x in cards.values() if major(x)]))
+    if roadmap:
+        overview.extend(['## 建议学习顺序',roadmap['overview']])
+    if c['limitations']: overview+=['## 资料边界',*c['limitations']]
+    overview+=['## 考试通知',*(c['notices'] or ['未提供独立通知']),'## 章节']
+    lectures={}
+    recordings={}
+    for doc in docs:
+        lid=doc['id']
+        links=[lid+'　'+doc['title']]
+        if package!='A':
+            # Export the registered text, never the raw directory or student profile.
+            text=doc.get('_handout')
+            if not text and nonblank(doc.get('exam_text')):
+                text='# '+doc['title']+' · 导入字幕\n\n'+doc['exam_text']
+            if text:
+                if nonblank(doc.get('marks')):
+                    text+='\n\n## 随课标记（与原话分开）\n\n'+doc['marks']
+                recording='课堂原话/'+lid+'.md'
+                files[recording]=text
+                recordings[lid]=recording
+                links.append(f'[课堂原话与线索](../../{recording})')
+        if roadmap and doc['content'].strip() and (package!='A' or not doc.get('cards')):
+            ref='课次资料/'+lid+'.md'
+            files[ref]='# '+doc['title']+'\n\n原课次记录。跨课修订及范围以课程总览和综合章节为准。\n\n'+doc['content']
+            links.append(f'[原课次资料](../../{ref})')
+        lectures[lid]='　'.join(links)
+
+    def show(card):
+        return describe(card,'B' if package=='A' else 'C').replace('](../图片/','](../../图片/')
+    def link(name):
+        return f'[{name}](../../{paths[name]})'
+    decisions=[]
+    for sec in sections:
+        name=sec['title']
+        ref=paths[name]
+        body=['# '+name]
+        if formal:
+            scoped=[v for v in cards.values() if major(v) and name in v['chapters']]
+            files[ref.replace('教学资料.md','会话接力.md')]=sprint.handoff(c['id'],name,scoped)
+            body.append('[本章用时与进度交接](会话接力.md)')
+        if roadmap:
+            intro=chapter_heading(sec)
+            overview.append(intro.replace('**'+name+' ·','**['+name+']('+ref+') ·',1))
+            body.append(intro)
+            if sec['coverage']=='缺资料':
+                body.append('该章资料尚缺，不能据此判断为非重点。')
+            for topic in topics:
+                names=topic['chapters']
+                if name not in names or not any(eligible(cards[k]) for k in topic['items']): continue
+                tid=topic['id']
+                label=f"{topic['title']} 〔{tid}〕"
+                local=[cards[k] for k in topic['items'] if cards[k]['chapter']==name and eligible(cards[k])]
+                if name!=names[0]:
+                    body.append(f"↗ {label}　详见 "+link(names[0]))
+                    for card in local:
+                        body.append(show(card))
+                    if local:
+                        origins=synthesis.unique(lid for v in local for lid in v['lessons'])
+                        body.append('来源课次\n\n'+'\n\n'.join(lectures[lid] for lid in origins))
+                    continue
+                body.append('## '+label)
+                if topic.get('summary'):
+                    body.append(topic['summary'])
+                if topic.get('decision'):
+                    body.append('综合判断　'+topic['decision'])
+                if topic.get('pending'):
+                    body.append('待核　'+topic['pending'])
+                if len(names)>1:
+                    body.append('关联章节　'+'、'.join(link(n) for n in names[1:]))
+                for card in local:
+                    body.append(show(card))
+                origins=synthesis.unique(r.split('/')[0] for r in topic['sources'])
+                body.append('来源课次\n\n'+'\n\n'.join(lectures[lid] for lid in origins))
+                decisions.append('\n\n'.join(x for x in [
+                    '## '+label,topic.get('decision'),topic.get('pending'),
+                    '来源　'+'、'.join(topic['sources']),'关联条目　'+'、'.join(topic['items'])] if x))
+        else:
+            overview.append(f'- [{name}]({ref})')
+            for d in docs:
+                if name in synthesis.chapters({},d) or any(name in cards[k]['chapters'] for k in d['linked']):
+                    body.append(lectures[d['id']])
+                    if name==synthesis.chapters({},d)[0] and d['content'] and (package!='A' or not d['linked']):
+                        body.append(d['content'])
+            for v in cards.values():
+                if name==v['chapter']:
+                    body.append(show(v))
+                elif name in v['chapters']:
+                    body.append(v['title']+'　详见 '+link(v['chapter']))
+        sources=[f'[{d["id"]} · {d["title"]}](../../{recordings[d["id"]]})' for d in docs
+                 if d["id"] in recordings and name in synthesis.chapters({},d)]
+        if sources:
+            body+=['## 回查课堂原文','　'.join(sources)]
+        files[ref]='\n\n'.join(body)
+    if decisions:
+        files['证据/跨课综合.md']='\n\n'.join(decisions)
+    if recordings:
+        overview+=['## 课堂原话与线索',*[f'- [{lid}]({path})' for lid,path in recordings.items()]]
+    if package=='A':
+        overview.append('精简包不附课堂全文。需要核对时请用标准包或完整包。')
+    files['课程总览.md']='\n\n'.join(overview)
+
+
+def create(root,depth=None,package=None,formats='zip,html',progress=None,personal=False,prompt=None,extras=()):
+    root=root.resolve()
+    if progress and not progress.exists(): raise FileNotFoundError(progress)
+    c,docs,cards,images,state=load_course(root,progress)
+    if not c.get('_map') and docs and not cards and all(
+            d.get('transcript') or d.get('exam_text') for d in docs):
+        raise ValueError('课次原文已归档。制作学习包请先按章整理并发布章节方案。')
+    depth=depth or c['settings']['depth']
+    package=package or c['settings']['package']
+    targets=set(formats.split(','))
+    if not targets or not targets<={'md','zip','html'} or depth not in ['A','B','C'] or package not in ['A','B','C']:
+        raise ValueError('检查导出配置')
+    title=c['name']
+    roadmap=c.get('_map')
+    formal=bool(roadmap and roadmap.get('exam'))
+    prefix=safe(title)+('_个性化' if personal else '')
+    items=ranked(cards,state,personal)
+    suffix='_SAB考前答题手册' if formal else '_SAB综合复习'
+    version=sha(json.dumps([title,roadmap,items,state,depth,package,docs,c['outline'],c['notices'],c['limitations'],personal,sorted(targets),
+          digest(prompt) if prompt else None,[(str(f),digest(inside(root,f))) for f in extras],
+          digest(sprint.__file__),digest(ASSETS/'sprint.js'),digest(exam.__file__),digest(synthesis.__file__),digest(ASSETS/'review.html'),digest(ASSETS/'start.md'),digest(__file__)],sort_keys=True,ensure_ascii=False).encode())[:12]
+    out=inside(root,Path(OUT)/('版本-'+version))
+    deliver={}
+    def put(name,data):
+        deliver[name]=data.encode('utf-8') if isinstance(data,str) else data
+    base='# '+title+(' · 个性化复习' if personal else ' · SAB 综合复习')+'\n\n'
+    if formal:
+        base='# '+title+' · '+('个性化' if personal else '')+'考前答题手册\n\n'+exam.guide([x for x in items if major(x)])+'\n\n'
+    elif cards:
+        base+='课次资料或旧版预览。分级尚未按考到的可能性逐项复核。\n\n'
+    if c['limitations']: base+='资料边界　'+'；'.join(c['limitations'])+'\n\n'
+    if roadmap:
+        base+='## 课程复习顺序\n\n'+roadmap['overview']+'\n\n'
+        for section in roadmap['chapters']:
+            base+=chapter_heading(section)+'\n\n'
+    main=[x for x in items if major(x)]
+    if formal:
+        for card in main:
+            card['sprint']=sprint.estimate(card)
+    appendix=[x for x in items if not major(x)]
+    extras_text=supplemental(c,docs)
+    if formal:
+        appendix=[x for x in appendix if x['forecast']=='待核' or x['kind']=='待查问题']
+        extras_text=[t for t in extras_text if t['title']=='课程通知']
+        if not main:
+            base+='可用材料与范围依据见学习包。当前没有已核准的练习。\n\n'
+    sab=base+('## S / A+ / A / B 复习正文\n\n' if main else '当前只有材料或其他范围，暂无可直接背诵的 SAB 练习。\n\n')
+    topics={t['id']:t for t in roadmap['topics']} if roadmap else {}
+    def review(x):
+        t=topics.get(x.get('topic'),{})
+        return describe(dict(x,decision=t.get('decision')),depth)
+    if formal:
+        for level,label in zip(GRADES,('先练 · 很可能考','优先补练 · 较可能考','再补 · 有一定可能','备选 · 通常不考')):
+            group=[x for x in main if x['level']==level]
+            if group:
+                sab+='\n## '+level+'　'+label+'\n\n'+'\n'.join(review(x) for x in group)
+        if main:
+            sab+='\n## 闭卷抽查\n\n'+exam.recall(main)+'\n'
+    else:
+        sab+='\n'.join(review(x) for x in main)
+    if appendix or extras_text:
+        sab+='\n\n## 附录 · 其他范围、通知与待核事项\n\n'
+        sab+=''.join('### '+z['title']+'\n\n'+z['text']+'\n\n' for z in extras_text)
+        sab+='\n'.join(review(x) for x in appendix)
+    visible=main+appendix if formal else items
+    selected={im['ref'] for x in visible for im in x['images']}
+    if 'md' in targets:
+        put(prefix+suffix+'.md',sab.replace('](../图片/','](图片/'))
+        for name in sorted(selected): put('图片/'+name,images[name])
+    if 'html' in targets:
+        public_map=roadmap
+        if formal:
+            ids={x['id'] for x in visible}
+            public_map={**roadmap,'topics':[dict(t,items=[k for k in t['items'] if k in ids])
+                        for t in roadmap['topics'] if ids.intersection(t['items'])]}
+            public_map.pop('exam')
+        data=dict(name=title,id=c['id'],grades=GRADES,roadmap=public_map,cards=visible,formal=formal,limitations=c['limitations'],depth=depth,
+                  progress=state,personal=personal,images={},supplemental=extras_text)
+        for key in sorted(selected):
+            b=images[key]
+            ext=key.split('.')[-1].replace('jpg','jpeg')
+            data['images'][key]='data:image/'+ext+';base64,'+base64.b64encode(b).decode()
+        raw=json.dumps(data,ensure_ascii=False,separators=(',',':')).replace('<','\\u003c')
+        put(prefix+suffix+'.html',(ASSETS/'review.html').read_text('utf8').replace('@@SPRINT@@',(ASSETS/'sprint.js').read_text('utf8')).replace('@@COURSE@@',raw))
+    if 'zip' in targets:
+        files={'START_HERE.md':(ASSETS/'start.md').read_text('utf8'),'复习/SAB综合背诵.md':sab}
+        if formal:
+            files['复习/SAB考前答题手册.md']=files.pop('复习/SAB综合背诵.md')
+            if main: files['练习/闭卷抽查.md']=exam.recall(main)
+        if prompt: files['导师偏好.md']=prompt.read_text('utf-8-sig')
+        chapter_files(files,c,docs,cards,package)
+        files['证据/依据.md']='\n\n'.join(describe(x,'A') for x in items)
+        exercises=[x for x in items if major(x)]
+        if exercises:
+            files['练习/题库.md']='\n\n'.join(
+                '## '+x['level']+' · '+x['title']+'\n\n'+exam.practice_text(x)+
+                ('\n\n待核　'+x['pending'] if x.get('pending') else '') for x in exercises)
+        else:
+            files['练习/题库.md']='暂无可直接练习的 SAB 题目，请先查看课程总览和已有资料。'
+        files['学习进度.json']=json.dumps(state,ensure_ascii=False,indent=2)
+        files['知识点索引.json']=json.dumps([{k:x[k] for k in
+            ['id','qid','kind','revision','title','chapter','chapters','lessons','topic','sources','level','type','exam','pending','forecast','teacher_hints','sprint'] if k in x}
+            for x in visible],ensure_ascii=False,indent=2)
+        for name,data in images.items(): files['图片/'+name]=data
+        if extras and package!='C': raise ValueError('完整包才接受附加资料')
+        for f in extras:
+            src=inside(root,f)
+            if src.suffix.lower() not in ['.srt','.pdf','.ppt','.pptx','.vtt']: raise ValueError('附加文件类型不允许')
+            dest='附录/'+src.name
+            if dest in files: raise ValueError('附录重名')
+            files[dest]=src.read_bytes()
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,'w',compression=zipfile.ZIP_DEFLATED) as z:
+            for name,value in files.items():
+                info=zipfile.ZipInfo(name)
+                z.writestr(info,value,compress_type=zipfile.ZIP_DEFLATED)
+        with zipfile.ZipFile(buf) as z:
+            if z.testzip(): raise ValueError('ZIP 校验失败')
+        put(prefix+'_AI学习包.zip',buf.getvalue())
+        put('如何开始学习.txt',GUIDE)
+    for rel,value in deliver.items():
+        dest=inside(out,rel)
+        if dest.exists() and dest.read_bytes()!=value: raise ValueError(f'已有不同内容，保留手动修订 {dest}')
+    for rel,value in deliver.items():
+        dest=inside(out,rel)
+        if not dest.exists(): write(dest,value)
+    return out
+
+if __name__=='__main__':
+    cli=argparse.ArgumentParser()
+    cli.add_argument('root',type=Path)
+    for k in ['depth','package']: cli.add_argument('--'+k,choices=list('ABC'))
+    cli.add_argument('--formats',default='zip,html')
+    cli.add_argument('--progress',type=Path)
+    cli.add_argument('--personal',action='store_true')
+    cli.add_argument('--prompt',type=Path)
+    cli.add_argument('--extra',dest='extras',type=Path,action='append',default=[])
+    print(create(**vars(cli.parse_args())))
