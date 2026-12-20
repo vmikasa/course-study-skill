@@ -77,6 +77,8 @@ def send(audio,model,out,exe,cache,effort,nonce,sha,primary=None,budget=None):
                 '只返回 JSON，audio_code 是六位字符串，text 逐字保留改口与否定词，有值得回看的原话可用 cues 数组附上'
                 '上下文和相对时间，uncertain 数组列出听不清处。不要猜。听不到直接说明失败。')
         prompt+=' 不得在正文中复述校验码。speech_state 取 speech（可辨）、silent（确认无人声）、unclear（疑有语音但不清）。空正文时写 silence_reason，远处说话或不能确定时不报 silent。另返回 kind，取正课、课间、课前后、答疑、拓展、混合、静音、待定之一。'
+        if not primary:
+            prompt+=' 若需要更多上下文，请在 uncertain 中说明还需向前、向后或向两侧补听及原因。听清原话却不明指代时也请说明。'
         options=['--effort',effort] if effort else []
         if budget is not None:
             reserve(budget,sent_ms,sha,model)
