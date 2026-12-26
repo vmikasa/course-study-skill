@@ -94,7 +94,7 @@ function touched(x,patch){
  if(proposal&&Object.hasOwn(patch,'state'))clearRound();
 }
 function exportRound(){
- const text=['请按课程包 START_HERE.md 带我做本轮练习。按需讲解，先出题，等我作答。','课程　'+data.name+'　范围　'+round.scope,
+ const text=['请按课程包 START_HERE.md 带我做本轮练习。自测时先出题等我作答，初学可先示范。这里的时间只估自测与核对。','课程　'+data.name+'　范围　'+round.scope,
  '清单已确认，仅本轮暂缓其他题。预计剩余 '+$('budget').value+' 分钟。已练的题先看结果。以我最新进度为准。',
  ...round.chosen.map(({x,cost,compact})=>[x.qid,x.title,x.level,compact?'精简':'完整',cost+' 分钟',round.tried.has(x.id)?'已练':'本轮未练',stale(x)?'需重核':get(x).state||'未评'].join('　'))];
  download(text.join('\n'),data.name+'_本轮带学清单.txt','text/plain');

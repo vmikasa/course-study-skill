@@ -41,12 +41,14 @@ def handoff(cid, chapter, cards):
     import json
     stub = json.dumps(dict(course=cid,version=1,chapter=chapter,delta=True,items={}), ensure_ascii=False)
     lines = ['# '+chapter+' · 会话接力',
-             '先读根目录 START_HERE.md 和本章教学资料。确认本轮可用时间和学习模式。按 id 与 revision 合并最新进度，优先练仍未掌握的题。这里的分钟数估计一次自测与核对，初学会更久。',
-             '本轮结束给出已练题、还欠的答题点、已同意暂缓的范围和建议下一步。另交一个 JSON 增量，只在 items 写本轮练过的条目，其他章不动。请保留余下顶层字段。',
+             '从最新进度里本章的交接和批注开始，结合 START_HERE.md 与教学资料决定先练哪一步。表内分钟只估自测与核对。',
+             '结束时给出接力小结和可复制或下载的 JSON 增量。沿用下方课程、版本、章节和 delta，只在 items 写本轮实际练过的题。',
              '```json\n'+stub+'\n```',
-             '每个键用下表 id。值含 qid、revision、state（掌握或未掌握）。只有确实要修改时才加 wrong、star 布尔值或 note。可另在顶层 handoff 写一段本章交接。只讲过、未检验的题不能标为掌握。',
-             '|题号|级别|id|revision|完整 / 精简分钟|得分范围|','|---|---|---|---|---|---|']
+             'items 的键用下表 id。每项照抄 qid 和 revision，state 填“掌握”“未掌握”或空字符串。能按题目要求独立写对才记掌握。只听过、只提问或暂缓的留在小结。部分完成时写清提示点和未验步骤。',
+             '顶层 handoff 可用一段话写本章结论与下次第一步。例如“能口述判据，还没独立画图。下次先给空图，不重讲定义。”',
+             '每题只有需要更新时才附 note 字符串、wrong 或 star 布尔值。新批注和本章小结会替换旧值，请合并仍有用的内容。交付前核对标识和已练范围。有冲突先说明，保留原进度。']
+    table = ['|题号|级别|id|revision|完整 / 精简分钟|得分范围|','|---|---|---|---|---|---|']
     for x in sorted(cards,key=lambda x:GRADES.index(x['level'])):
         t=x['sprint']
-        lines.append(f"|{x['qid']}|{x['level']}|{x['id']}|{x['revision']}|{t['minutes']} / {t.get('brief_minutes','—')}|{t['value']}|")
-    return '\n\n'.join(lines[:5])+'\n\n'+'\n'.join(lines[5:])+'\n'
+        table.append(f"|{x['qid']}|{x['level']}|{x['id']}|{x['revision']}|{t['minutes']} / {t.get('brief_minutes','—')}|{t['value']}|")
+    return '\n\n'.join(lines)+'\n\n'+'\n'.join(table)+'\n'
