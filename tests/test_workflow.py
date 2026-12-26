@@ -15,7 +15,7 @@ import gemini
 import segments
 from delivery import issue,record
 from media import publish,prepare
-from course import LESSONS,write,read,init
+from course import LESSONS,NOTES,write,read,init
 from export import create,load_course
 
 
@@ -178,6 +178,21 @@ class LocalIntegration(unittest.TestCase):
         report=operations.coverage(folder)
         self.assertEqual(report['received_ms'],3000)
         self.assertEqual(report['needs_check'],['0-3000.wav'])
+
+    def test_gemini_review_background(self):
+        write(self.root/NOTES,'学生个人判断，勿外发')
+        context='微机原理，本节介绍可编程定时器。'
+        reply=dict(status='SUCCESS',response=dict(text='听辨结果',audio_code='012345'))
+        proc=SimpleNamespace(stdout=json.dumps(reply).encode('utf8'))
+        with patch('gemini.challenge',return_value=('012345',self.w.read_bytes())), \
+                patch('gemini.shutil.which',return_value='agy'),patch('gemini.subprocess.run',return_value=proc) as run:
+            for name,kwargs in [('first',dict(background=context)),('next',{})]:
+                gemini.listen(self.w,'gemini',self.root,self.root/(name+'.json'),consent=True,**kwargs)
+                cmd=run.call_args.args[0]
+                prompt=cmd[cmd.index('-p')+1]
+                self.assertEqual(context in prompt,name=='first')
+                self.assertNotIn('学生个人判断',prompt)
+                self.assertNotIn('听辨结果',prompt)
 
     def test_gemini_mock_primary(self):
         for n in range(10):
