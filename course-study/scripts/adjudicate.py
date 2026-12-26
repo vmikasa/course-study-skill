@@ -85,6 +85,13 @@ def collect(d):
                 obj=receipts[name]
             key=folder.name+'/'+result.stem
             records[key]=dict(state=state,start=c['start'],end=c['end'],sha=c['sha'],result=obj)
+    # A visual interpretation only applies to the original blind receipt.
+    for item in records.values():
+        if item['state']=='外部记录' and 'visual_for' in item['result']:
+            note=item['result']
+            parent=records.get(note['visual_for'])
+            if not parent or canonical(parent)!=note.get('original'):
+                item['state']='无效'
     return records
 
 

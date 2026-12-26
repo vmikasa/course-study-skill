@@ -12,6 +12,9 @@ import groups
 import evidence
 import operations
 import gemini
+import gemini_visual
+import adjudicate
+import subprocess
 import segments
 from delivery import issue,record
 from media import publish,prepare
@@ -178,6 +181,42 @@ class LocalIntegration(unittest.TestCase):
         report=operations.coverage(folder)
         self.assertEqual(report['received_ms'],3000)
         self.assertEqual(report['needs_check'],['0-3000.wav'])
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg required')
+    def test_gemini_visual_after_audio(self):
+        folder=operations.prepare_review(self.d,[[0,2000]])
+        key=folder.name+'/0-2000'
+        receipt=folder/'0-2000.json'
+        args=dict(screen=self.root/'private.mp4',frames=[100],clip=(0,800),consent_visuals=True)
+        with self.assertRaises(ValueError): gemini_visual.review(self.d,key)
+        with self.assertRaises(ValueError): gemini_visual.review(self.d,key,**args)
+        raw=dict(sha=read(folder/'selection.json')['clips'][0]['sha'],model='gemini',heard=True,
+                 nonce_checked=True,text='看这里',uncertain=['哪一行？'])
+        write(receipt,raw)
+        with self.assertRaises(ValueError): gemini_visual.review(self.d,key,screen=args['screen'],frames=[100])
+        subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=red:s=64x64:r=10',
+                        '-i',str(self.w),'-t','1',str(args['screen'])],check=True)
+        calls=[]
+        run=subprocess.run
+        def local(cmd,**kw):
+            if cmd[0]!='mock-agy': return run(cmd,**kw)
+            calls.append(cmd)
+            self.assertIn(raw['text'],cmd[-1])
+            self.assertNotIn('private.mp4',cmd[-1])
+            files=list(kw['cwd'].iterdir())
+            self.assertCountEqual([p.suffix for p in files],['.mp4','.png'])
+            self.assertEqual(gemini_visual.probe(next(p for p in files if p.suffix=='.mp4'))['audio'],0)
+            return SimpleNamespace(stdout=json.dumps(dict(status='SUCCESS',response=dict(text='核图补充'))))
+        with patch('gemini_visual.shutil.which',return_value='mock-agy'),patch('subprocess.run',side_effect=local):
+            note=gemini_visual.review(self.d,key,**args)
+            self.assertEqual(gemini_visual.review(self.d,key,**args),note)
+            self.assertEqual(len(calls),1)
+        self.assertEqual(read(receipt),raw)
+        self.assertEqual(operations.coverage(folder)['received_ms'],2000)
+        link='note/'+note['id']
+        self.assertEqual(adjudicate.collect(self.d)[link]['state'],'外部记录')
+        write(receipt,dict(raw,text='已更改'))
+        self.assertEqual(adjudicate.collect(self.d)[link]['state'],'无效')
 
     def test_gemini_review_background(self):
         write(self.root/NOTES,'学生个人判断，勿外发')
