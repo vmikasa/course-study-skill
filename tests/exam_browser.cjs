@@ -20,14 +20,17 @@ const path=require('node:path'), assert=require('node:assert/strict');
     assert(db.formal);
     assert(!db.cards.some(x=>['C','D'].includes(x.level)));
     await count('article',primary.length);
-    await count('.answer:visible,figure:visible,article .goal:visible',0);
+    const questions=xs=>xs.flatMap(x=>x.images).filter(im=>im.role==='question').length;
+    await count('.answer:visible,figure:not([data-role=question]):visible,article .goal:visible',0);
+    await count('figure:visible',questions(primary));
     const kinds=page.locator('#questionType');
     const types=await kinds.locator('option').evaluateAll(rows=>rows.map(o=>o.value).filter(Boolean));
     const alt=types.find(t=>tasks.some(x=>x.level!==primary[0].level&&x.type?.includes(t)))||types[0];
     if(alt){
       await kinds.selectOption(alt);
       await count('article',tasks.filter(c=>c.type?.includes(alt)).length);
-      await count('.answer:visible,figure:visible',0);
+      await count('.answer:visible,figure:not([data-role=question]):visible',0);
+      await count('figure:visible',questions(tasks.filter(c=>c.type?.includes(alt))));
       await kinds.selectOption('');
       await click('#levels',primary[0].level);
       await count('article',primary.length);
@@ -44,14 +47,14 @@ const path=require('node:path'), assert=require('node:assert/strict');
     await count('.answer:visible',0);
     await page.locator('article .prompt>button').first().click();
     await count('.answer:visible',1);
-    await count('figure:visible',primary[0].images.length);
+    await count('figure:visible',primary[0].images.length+questions(primary.slice(1)));
     if(primary[0].images.length){
       await page.locator('figure img').first().click();
       await page.locator('#full').click();
       assert(await page.locator('#full.native').isVisible());
       await page.keyboard.press('Escape');
       await page.locator('article .prompt>button').first().click();
-      await count('figure:visible',0);
+      await count('figure:visible',questions(primary));
     }
     await page.locator('#show').click();
     await click('#levels','全部');
@@ -61,9 +64,12 @@ const path=require('node:path'), assert=require('node:assert/strict');
       assert.equal(await page.locator('.answer details[open]').count(),1);
     }
     if(tasks.some(x=>x.images.length)){
-      await page.locator('#diagrams').click();
-      await count('figure img',0);
-      await page.locator('#diagrams').click();
+      if(await page.locator('#diagrams').isVisible()){
+        await page.locator('#diagrams').click();
+        await count('figure[data-role=reference]:visible',0);
+        await page.locator('#diagrams').click();
+      }
+      await count('figure:visible',tasks.flatMap(x=>x.images).length);
       await page.locator('figure img').first().click();
       assert(await page.locator('#zoom').isVisible());
       await page.keyboard.press('Escape');

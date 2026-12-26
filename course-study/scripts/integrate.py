@@ -35,7 +35,8 @@ def snapshot(d):
             raise ValueError('原稿已变更')
         windows.append(dict(i=i, start=w['start'], end=w['end'], core=w['core'],
                             kind=h['kind'], text=h.get('text',''),
-                            silence=h.get('silence_reason',''), cues=h.get('cues',[]), notes=h.get('notes','')))
+                            silence=h.get('silence_reason',''), cues=h.get('cues',[]), notes=h.get('notes',''),
+                            uncertain=h.get('uncertain',[])))
     return dict(source=canonical([p,cov['receipts'],group_sig]), groups=group_sig,
                 key=ident(p['key']), windows=windows, receipts=cov['receipts'])
 
@@ -47,8 +48,8 @@ def prepare(d):
     review = dict(source=source['source'], seams={
         f'{i-1}-{i}':dict(drop_left='', drop_right='', note='') for i in range(1,len(windows))},
         edits=[], events=[], no_review_reason='')
-    write(path/'windows.json', [{k:v for k,v in w.items() if k not in ('cues','notes')} for w in windows])
-    write(path/'clues.json', [{k:w[k] for k in ('i','cues','notes')} for w in windows])
+    write(path/'windows.json', [{k:v for k,v in w.items() if k not in ('cues','notes','uncertain')} for w in windows])
+    write(path/'clues.json', [{k:w[k] for k in ('i','cues','notes','uncertain')} for w in windows])
     if not (path/'review.json').exists():
         write(path/'review.json', review)
     return path
@@ -165,7 +166,7 @@ def compose(source, review, records=None):
                 if event['start']<end and event['end']>start:
                     yield event['reading']
                     yield event['pending']
-        data['notices']=adjudicate.audit(records,review,passages)
+        data['notices']=adjudicate.audit(records,review,passages,events)
         data['independent']=records
     return data
 
@@ -268,7 +269,9 @@ def handout(data):
         records=list(data['independent'].values())
         accepted=sum(r['state'] in ('已接收','需核查') for r in records)
         extra=sum(r['state']=='外部记录' for r in records)
-        lines.append(f'复听记录按条计，可有重叠。有效收音回执 {accepted} 条，外部听辨记录 {extra} 条，缺失或无效 {len(records)-accepted-extra} 条。')
+        supplements=sum(map(adjudicate.supplement,records))
+        lines.append(f'复听记录按条计，可有重叠。有效收音回执 {accepted} 条，外部听辨记录 {extra-supplements} 条，'
+                     f'查图及综合核查 {supplements} 条，缺失或无效 {len(records)-accepted-extra} 条。')
         notices=[]
         for note in sorted(data['notices'],key=lambda n:(n['pending'],n['start'])):
             if notices and notices[-1]['pending']==note['pending'] and note['start']<=notices[-1]['end']:

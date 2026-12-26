@@ -47,6 +47,29 @@ class Exam(unittest.TestCase):
         write(self.path,self.p)
         syn.publish(self.root,self.path)
 
+    def test_question_diagram_does_not_show_solution(self):
+        import sample as fixtures
+        p=self.root/'plot.png'
+        write(p,fixtures.png())
+        data=read(self.root/PROFILE)
+        data['settings']['visuals']=False
+        write(self.root/PROFILE,data)
+        self.cards[0]['images']=[dict(role=k,path='plot.png',caption=t) for k,t in
+                                 [('question','已知条件'),('answer','解题批注'),('reference','延伸资料')]]
+        self.publish()
+        folder=create(self.root)
+        with zipfile.ZipFile(next(folder.glob('*.zip'))) as z:
+            for name in ['练习/题库.md','章节/01/教学资料.md','复习/SAB考前答题手册.md']:
+                text=z.read(name).decode()
+                self.assertLess(text.index('![已知条件]'),text.index('**参考答案**'))
+                self.assertGreater(text.index('![解题批注]'),text.index('**参考答案**'))
+            quiz=z.read('练习/闭卷抽查.md').decode()
+            self.assertIn('![已知条件](../图片/',quiz)
+            self.assertNotIn('解题批注',quiz)
+            self.assertNotIn('延伸资料',quiz)
+            self.assertIn(quiz.split('](../')[1].split(')')[0],z.namelist())
+        self.assertEqual([i['role'] for i in database(folder)['cards'][0]['images']],['question','answer','reference'])
+
     def test_no_teacher_hints(self):
         self.publish()
         out=create(self.root,formats='zip,html,md')

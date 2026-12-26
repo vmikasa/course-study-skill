@@ -46,6 +46,8 @@ def binding(root,item):
         if facts.get('sha')!=h or not facts['facts'].strip():
             raise ValueError('图像记录不匹配')
         observations.append([facts,img['caption'].strip()])
+        if 'role' in img:
+            observations[-1].append([img['role'],img.get('text','')])
     if not observations: raise ValueError('缺原图')
     return canonical([observations,meaning(item),sorted(set(item.get('evidence',[])))])
 

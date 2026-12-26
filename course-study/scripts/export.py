@@ -132,6 +132,10 @@ def load_course(root,progress=None):
             ref=sha(data)[:20]+ext
             images[ref]=data
             figure = dict(ref=ref,caption=img['caption'])
+            if 'role' in img:
+                if img['role'] not in ('question','answer','reference'):
+                    raise ValueError(k+' 图片用途须为 question、answer 或 reference')
+                figure['role']=img['role']
             if nonblank(img.get('text')):
                 figure['text'] = img['text'].strip()
             card['images'].append(figure)
@@ -174,12 +178,12 @@ def describe(x,depth,links=True):
     if x['kind']!=PRACTICE and x.get('question'): lines.append(x['question'])
     if depth!='A':
         if x['kind']==PRACTICE:
-            lines.append(exam.practice_text(x))
+            lines.append(exam.practice_text(x,links))
         elif x.get('answer'): lines.append('已有材料　'+x['answer'])
         if x.get('reminder'): lines.append('教师提醒　'+x['reminder'])
-        for im in x['images']:
-            lines.append(f"![{im['caption']}](../图片/{im['ref']})" if links else im['caption'])
-            if im.get('text'): lines.append(im['text'])
+        if x['kind']!=PRACTICE:
+            lines.extend(exam.figures(x,True,links))
+            lines.extend(exam.figures(x,False,links))
         if depth=='C' and x.get('detail'): lines.append(x['detail'])
     if x.get('decision') and depth!='A': lines.append('综合判断　'+x['decision'])
     if x.get('topic'): lines.append('知识点　'+x['topic']+'　'+' / '.join(x['chapters'])+'　来源课次　'+'、'.join(x['lessons']))

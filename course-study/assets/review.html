@@ -284,9 +284,9 @@ function showCard(x){
  if(practice(x)&&stale(x))el(box,'div','warning','题意或要求已更新，请重新判断掌握状态。');
  const guidance=blind?[...box.children].slice(hintsStart):[];
  if($('depth').value!=='A'){
-   function figures(parent){
-     for(const img of x.images){
-       const f=el(parent,'figure'), pic=el(f,'img');pic.loading='lazy';pic.src=data.images[img.ref];pic.alt=img.caption;pic.tabIndex=0;
+   function figures(parent,images){
+     for(const img of images){
+       const f=el(parent,'figure'), pic=el(f,'img');f.dataset.role=img.role||'reference';pic.loading='lazy';pic.src=data.images[img.ref];pic.alt=img.caption;pic.tabIndex=0;
        pic.onclick=()=>{$('full').classList.remove('native');$('full').src=pic.src;$('full').alt=img.caption;$('zoom').showModal();$('zoom').scrollTo(0,0)};
        pic.onkeydown=e=>{if(e.key==='Enter')pic.click()};el(f,'figcaption','',img.caption);
        if(img.text){
@@ -294,7 +294,13 @@ function showCard(x){
        }
      }
    }
-   if(!hideFigures)figures(box);
+   // Only explicitly verified question figures are always shown with the prompt.
+   const withAnswer=[];
+   for(const img of x.images){
+     if(practice(x)&&img.role==='question')figures(box,[img]);
+     else if(practice(x)&&(img.role==='answer'||(blind&&hideFigures)))withAnswer.push(img);
+     else if(!hideFigures)figures(box,[img]);
+   }
    if(practice(x)){
    const prompt=el(box,'div','prompt');el(prompt,'div','minor',x.type+'  /  '+x.qid);el(prompt,'p','text',x.question);
    const toggle=btn(prompt,'',()=>{if(openSet.has(x.id))openSet.delete(x.id);else openSet.add(x.id);sync()});
@@ -318,7 +324,7 @@ function showCard(x){
    function sync(){
      ans.hidden=!(reveal!==openSet.has(x.id));
      for(const n of guidance)n.hidden=ans.hidden;
-     if(blind&&hideFigures&&!ans.hidden&&!ans.querySelector('figure'))figures(ans);
+     if(withAnswer.length&&!ans.hidden&&!ans.querySelector('figure'))figures(ans,withAnswer);
      toggle.textContent=ans.hidden?'查看答案':'收起答案';toggle.setAttribute('aria-expanded',!ans.hidden);
    }
    sync();
@@ -360,7 +366,7 @@ function render(){
  const q=$('search').value.trim().toLowerCase();
  rows=rows.filter(x=>(!grade||grade===x.level)&&(!$('method').value||methods(x).includes($('method').value))&&(!q||[x.id,x.qid,x.type,...x.images.flatMap(im=>[im.caption,im.text]),x.teacher_hints,x.title,x.answer,x.question,x.goal,x.detail,x.points,x.cue,x.pitfall,x.variant?.question,x.variant?.answer,x.basis,x.exam,x.pending,x.content,x.kind,x.reminder,x.exclusion,x.topic,topics.get(x.topic)?.title,x.lessons,get(x).note].join(' ').toLowerCase().includes(q)));
  $('info').textContent=rows.length+' 项'+(memoryOK?'':'　请导出进度，本地保存不可用');
- $('diagrams').hidden=$('depth').value==='A'||!rows.some(x=>x.images.length);
+ $('diagrams').hidden=$('depth').value==='A'||!rows.some(x=>x.images.some(im=>!practice(x)||!im.role||im.role==='reference'));
  $('diagrams').setAttribute('aria-pressed',String(hideFigures));
  $('diagrams').textContent=hideFigures?(round?.closed?'显示原图（可能含答案）':'显示课件图'):'遮住课件图';
  $('show').hidden=$('depth').value==='A'||!rows.some(practice);$('show').textContent=reveal?'隐藏全部答案':formal&&!round?'直接背诵 · 展开全部':'展开全部答案';

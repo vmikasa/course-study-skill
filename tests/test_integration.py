@@ -165,6 +165,37 @@ class Integration(unittest.TestCase):
             event['quote']=q
             with self.assertRaisesRegex(ValueError,'引文'):integrate.preview(self.d,rev)
 
+    def test_adopted_visual_meaning_reaches_chapter_and_zip(self):
+        import synthesis
+        first=self.register(False)
+        note=dict(id='v1',kind='visual',source='GPT 查图',start=60,end=1050,text='私人原始观察')
+        adjudicate.register(self.d,[note])
+        final=read(adjudicate.reconcile(self.d,first)/'final.json')
+        row=final['rulings']['note/v1']
+        row.update(action='采纳',reason='私有依据',target='不考推导')
+        with self.assertRaisesRegex(ValueError,'reading'):
+            integrate.preview(self.d,final)
+        row['target']='第 7 页圈出的是中位数公式'
+        final['events'][0]['reading']=row['target']
+        integrate.finish(self.d,final,integrate.preview(self.d,final).name)
+        synthesis.lesson(self.root,'L1',['第一章','第二章'])
+        path=Path(synthesis.prepare(self.root,chapter='第一章')['draft'])
+        self.assertIn(row['target'],(path.parent/'原文/L1-原话标记.txt').read_text('utf8'))
+        self.assertNotIn('中位数',(path.parent/'原文/L1-核准全文.txt').read_text('utf8'))
+        plan=read(path)
+        plan['overview']='第一章先学概念'
+        plan['chapters'][0].update(priority='先学',reason='课堂圈画',focus='理解公式')
+        plan['topics']=[dict(id='T1',title='中位数',chapters=['第一章'],sources=['L1'],
+                             summary='理解概念，不考推导')]
+        write(path,plan)
+        synthesis.publish(self.root,path)
+        with zipfile.ZipFile(next(create(self.root).glob('*.zip'))) as z:
+            out=z.read('课堂原话/L1.md').decode()
+            self.assertIn(row['target'],out)
+            self.assertIn('查图及综合核查 1 条',out)
+            self.assertNotIn('私有依据',out)
+            self.assertNotIn(note['text'],out)
+
     def test_second_pass_external_decisions_and_export(self):
         first=self.register(False)
         del first['no_review_reason']

@@ -67,10 +67,20 @@ def guide(tasks):
     return LEGEND+'\n\n'+'　·　'.join(f'{k} {counts[k]} 题' for k in GRADES)
 
 
-def practice_text(x):
-    body = ['**'+x['type']+' · '+x['qid']+'**　'+x['question'], '**参考答案**\n\n'+x['answer']]
+def figures(x,question=False,links=True):
+    for im in x.get('images',[]):
+        if (im.get('role')=='question')!=question:
+            continue
+        yield f"![{im['caption']}](../图片/{im['ref']})" if links else im['caption']
+        if im.get('text'):
+            yield im['text']
+
+
+def practice_text(x,links=True):
+    body = ['**'+x['type']+' · '+x['qid']+'**　'+x['question'], *figures(x,True,links)]
     if x.get('sprint',{}).get('brief'):
-        body.insert(1,'**精简答法**\n\n'+x['sprint']['brief'])
+        body.append('**精简答法**\n\n'+x['sprint']['brief'])
+    body.extend(['**参考答案**\n\n'+x['answer'],*figures(x,False,links)])
     if x.get('points'):
         body.append('**自评要点**\n\n'+'\n'.join(f'{i}. {p}' for i,p in enumerate(x['points'],1)))
     if x.get('pitfall'):
@@ -84,5 +94,5 @@ def practice_text(x):
 
 
 def recall(tasks):
-    return '\n\n'.join('**'+x['level']+' · '+x['qid']+'**　'+x['question']+
+    return '\n\n'.join('\n\n'.join(['**'+x['level']+' · '+x['qid']+'**　'+x['question'],*figures(x,True)])+
         ('\n\n换题　'+x['variant']['question'] if x.get('variant') else '') for x in tasks)

@@ -16,10 +16,10 @@ const assert=require('node:assert/strict'),path=require('node:path');
  const cost=x=>x.sprint.brief_minutes||x.sprint.minutes;
  const total=tasks.filter(x=>x.level==='S').reduce((n,x)=>n+cost(x),0);
  assert(total>0&&tasks.some(x=>x.level==='A+'));
- assert.equal(await page.locator('.answer:visible,figure:visible,article .goal:visible').count(),0);
+ assert.equal(await page.locator('.answer:visible,figure:not([data-role=question]):visible,article .goal:visible').count(),0);
  for(const chapter of new Set(tasks.flatMap(x=>x.chapters))){
     await page.locator('#chapter').selectOption(chapter);
-    assert.equal(await page.locator('.answer:visible,figure:visible,article .goal:visible').count(),0);
+    assert.equal(await page.locator('.answer:visible,figure:not([data-role=question]):visible,article .goal:visible').count(),0);
  }
  await page.locator('#chapter').selectOption('');
  const kind=page.locator('#questionType');
@@ -43,7 +43,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
  await page.locator('#roundApply').click();
  const first=page.locator('article').first();
  const count=async s=>page.locator(s).count();
- assert.equal(await count('.answer:visible,article .goal:visible,article .reason:visible,figure:visible,article h3:visible'),0);
+ assert.equal(await count('.answer:visible,article .goal:visible,article .reason:visible,figure:not([data-role=question]):visible,article h3:visible'),0);
  assert.equal(await count('article .prompt>p:visible'),tasks.filter(x=>x.level==='S').length);
  await first.locator('.prompt>button').click();
  assert.equal(await count('.answer:visible'),1);

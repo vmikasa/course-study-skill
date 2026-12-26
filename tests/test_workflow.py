@@ -191,7 +191,7 @@ class LocalIntegration(unittest.TestCase):
         with self.assertRaises(ValueError): gemini_visual.review(self.d,key)
         with self.assertRaises(ValueError): gemini_visual.review(self.d,key,**args)
         raw=dict(sha=read(folder/'selection.json')['clips'][0]['sha'],model='gemini',heard=True,
-                 nonce_checked=True,text='看这里',uncertain=['哪一行？'])
+                 nonce_checked=True,text='看这里',uncertain=['哪一行？'],cues=[dict(time='00:01',quote='这里')])
         write(receipt,raw)
         with self.assertRaises(ValueError): gemini_visual.review(self.d,key,screen=args['screen'],frames=[100])
         subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=red:s=64x64:r=10',
@@ -202,6 +202,7 @@ class LocalIntegration(unittest.TestCase):
             if cmd[0]!='mock-agy': return run(cmd,**kw)
             calls.append(cmd)
             self.assertIn(raw['text'],cmd[-1])
+            self.assertIn('00:01',cmd[-1])
             self.assertNotIn('private.mp4',cmd[-1])
             files=list(kw['cwd'].iterdir())
             self.assertCountEqual([p.suffix for p in files],['.mp4','.png'])
@@ -215,8 +216,31 @@ class LocalIntegration(unittest.TestCase):
         self.assertEqual(operations.coverage(folder)['received_ms'],2000)
         link='note/'+note['id']
         self.assertEqual(adjudicate.collect(self.d)[link]['state'],'外部记录')
+        with self.assertRaisesRegex(ValueError,'授权'):
+            gemini_visual.relisten(self.d,link,self.root)
+        budget=self.root/'budget.json'
+        write(budget,dict(minutes=0))
+        reply=dict(status='SUCCESS',response=dict(text='看这里',comparison='画面只补足对象',audio_code='023456'))
+        with patch('gemini.challenge',return_value=('023456',self.w.read_bytes())), \
+             patch('gemini.shutil.which',return_value='agy'), \
+             patch('gemini.subprocess.run',return_value=SimpleNamespace(stdout=json.dumps(reply).encode())) as call:
+            def replay():
+                return gemini_visual.relisten(self.d,link,self.root,consent_audio=True,budget=budget)
+            with self.assertRaisesRegex(ValueError,'预算'):
+                replay()
+            write(budget,dict(minutes=1))
+            result=replay()
+            prompt=call.call_args.args[0][-1]
+            for value in ('看这里','核图补充','00:01'): self.assertIn(value,prompt)
+            self.assertNotIn('private.mp4',prompt)
+            self.assertEqual(result['receipt']['comparison'],'画面只补足对象')
+            self.assertEqual(result,replay())
+            self.assertEqual(len(read(budget)['attempts']),1)
+        self.assertEqual(read(receipt),raw)
+        self.assertEqual(operations.coverage(folder)['received_ms'],2000)
         write(receipt,dict(raw,text='已更改'))
         self.assertEqual(adjudicate.collect(self.d)[link]['state'],'无效')
+        self.assertEqual(adjudicate.collect(self.d)['note/'+result['id']]['state'],'无效')
 
     def test_gemini_review_background(self):
         write(self.root/NOTES,'学生个人判断，勿外发')

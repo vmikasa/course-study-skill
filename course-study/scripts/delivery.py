@@ -175,7 +175,7 @@ def record(d,number,info):
         validate(info)
         if code in re.sub(r'\D','',info.get('text','')):
             raise ValueError('正文疑似含校验码，请去除尾部工具音后重交')
-        result = {k:info[k] for k in ('sha','model','kind','heard','text','cues','notes',
+        result = {k:info[k] for k in ('sha','model','kind','heard','text','cues','notes','uncertain',
                   'silence_reason','attempt') if k in info}
         result.setdefault('text','')
         result.setdefault('cues',[])

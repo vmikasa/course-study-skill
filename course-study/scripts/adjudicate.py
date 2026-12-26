@@ -85,14 +85,20 @@ def collect(d):
                 obj=receipts[name]
             key=folder.name+'/'+result.stem
             records[key]=dict(state=state,start=c['start'],end=c['end'],sha=c['sha'],result=obj)
-    # A visual interpretation only applies to the original blind receipt.
-    for item in records.values():
-        if item['state']=='外部记录' and 'visual_for' in item['result']:
+    # Resolve in order: blind receipt -> visual note -> contextual replay.
+    for link in ('visual_for','after_visual'):
+        for item in records.values():
             note=item['result']
-            parent=records.get(note['visual_for'])
-            if not parent or canonical(parent)!=note.get('original'):
-                item['state']='无效'
+            if item['state']=='外部记录' and link in note:
+                parent=records.get(note[link])
+                if not parent or parent['state']=='无效' or canonical(parent)!=note.get('original'):
+                    item['state']='无效'
     return records
+
+
+def supplement(item):
+    note=item.get('result') or {}
+    return item['state']=='外部记录' and ('visual_for' in note or note.get('kind') in ('visual','context'))
 
 
 def reconcile(d,draft):
@@ -117,7 +123,7 @@ def reconcile(d,draft):
     return folder
 
 
-def audit(records,review,local_text):
+def audit(records,review,local_text,events=None):
     """Validate coverage and trace adopted language. Semantic decisions belong to the reviewer."""
     rulings=review.get('rulings',{})
     if not isinstance(rulings,dict) or set(rulings)!=set(records):
@@ -140,6 +146,10 @@ def audit(records,review,local_text):
             if not nonempty(target) or not any(''.join(target.split()) in ''.join(t.split())
                                                for t in local_text(start,end)):
                 raise ValueError(key+' 采纳的文字须能在对应区间的最终稿或考试判断中找到')
+            if events is not None and supplement(item) and not any(
+                    e['start']<end and e['end']>start and
+                    ''.join(target.split()) in ''.join(e['reading'].split()) for e in events):
+                raise ValueError(key+' 请把采纳的补充写进对应原话的 reading，target 引用该批注，供后续章节回查')
         if action in ('存疑','部分采纳'):
             if not nonempty(row.get('pending')):
                 raise ValueError(key+' 请注明仍未确定的内容及影响')

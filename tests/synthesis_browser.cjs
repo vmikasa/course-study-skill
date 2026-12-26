@@ -41,9 +41,10 @@ const path=require('node:path'),assert=require('node:assert/strict');
     await page.locator('#views button').filter({hasText:'全部重点'}).click();
     await page.setViewportSize({width:1340,height:960});
     if(db.cards.some(x=>major(x)&&x.images.length)){
-      if(!db.formal)await page.locator('#diagrams').click();
-      assert.equal(await page.locator('figure img').count(),0);
-      await page.locator('#diagrams').click();
+      if(!db.formal&&await page.locator('#diagrams').isVisible())await page.locator('#diagrams').click();
+      assert.equal(await page.locator('figure:not([data-role=question]):visible').count(),0);
+      if(await page.locator('#diagrams').isVisible())await page.locator('#diagrams').click();
+      if(!await page.locator('figure:visible').count())await page.locator('article').filter({hasText:'课件图 ×'}).first().locator('.prompt>button').click();
       await page.locator('figure img').first().click();
       assert(await page.locator('#zoom').isVisible());
       await page.keyboard.press('Escape');
