@@ -168,7 +168,10 @@ def load_course(root,progress=None,*,no_progress=False):
         card['revision']=revision(card)
         if major(card):
             # v0.4.0 included priority in its hash. Recognise unchanged older work.
-            card['legacy_revisions']=[revision(dict(card,level=g),legacy=True) for g in GRADES]
+            legacy=[revision(dict(card,level=g),legacy=True) for g in GRADES]
+            # Equivalence is reviewed for one specific version of this exercise.
+            prior=item.get('compatible_revisions',{}).get(card['revision'],[])
+            card['legacy_revisions']=list(dict.fromkeys(legacy+prior))
         card.update(location)
         cards[k]=card
     if not docs and not notices: raise ValueError('还没有课程材料或通知')
@@ -420,6 +423,8 @@ def courseware_files(root,c):
 
 def check_portable(name, text):
     """Catch common local paths in the handoff. Never rewrite the learner's words."""
+    # A one-letter quantity followed by a TeX command and a ratio can resemble a drive.
+    text=re.sub(r'([a-zA-Z]):(?=\\[a-zA-Z]+[ \t]*=[ \t]*\d+(?:\.\d+)?[ \t]*:[ \t]*\d)',r'\1 ',text)
     local=re.search(r'(?i)\bfile://|(?<![a-z0-9_])[a-z]:[\\/]|\\\\[^\\/\s]+\\|(?<![\w./])/(?:home|Users|mnt)/',text)
     if local:
         line=text.count('\n',0,local.start())+1

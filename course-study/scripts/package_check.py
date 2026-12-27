@@ -14,19 +14,29 @@ from urllib.parse import unquote
 LINK = re.compile(r'''\]\(\s*(<[^>]+>|(?:[^()\n]|\([^()\n]*\))+)\)|^ {0,3}\[[^\]\n]+\]:\s*(.+)$|<img\b[^>]*?\bsrc=["']([^"']+)["']''', re.I | re.M)
 
 
-def references(text):
+# Keep newlines so diagnostics still point to the original Markdown.
+MATH = re.compile(r'(?<![\\$])\$\$.*?(?<!\\)\$\$|\\\[.*?\\\]|\\\(.*?\\\)|'
+                  r'(?<![\\$])\$(?![\s$])[^$\n]+(?<![\\\s])\$(?![$\d])',re.S)
+# Bare notes may juxtapose a fraction and a factor. Keep [A/B](1-notes) as a link.
+PRODUCT = re.compile(r'(?<!!)\[\w+/\(\w+\)\]\(\d+\s*[-+−]\s*[a-zA-Zα-ωΑ-Ω]+\)')
+
+
+def prose(text):
     fence = None
-    for number, line in enumerate(text.splitlines(), 1):
+    for line in text.splitlines():
         mark = re.match(r'^\s*(`{3,}|~{3,})', line)
         if mark:
             if not fence:
                 fence = mark[1]
             elif mark[1].startswith(fence):
                 fence = None
-            continue
-        if fence:
-            continue
-        line = re.sub(r'`+[^`]*`+', '', line)
+        yield '' if fence or mark else re.sub(r'`+[^`]*`+', ' ', line)
+
+
+def references(text):
+    text = MATH.sub(lambda m: ' ' + '\n' * m[0].count('\n'), '\n'.join(prose(text)))
+    for number, line in enumerate(text.splitlines(), 1):
+        line = PRODUCT.sub(' ', line)
         for match in LINK.finditer(line):
             link = next(x for x in match.groups() if x).strip()
             link = re.sub(r'''\s+["'][^"']*["']$''', '', link).strip('<>')

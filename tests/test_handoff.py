@@ -1,5 +1,6 @@
 """Behavioral regressions for resuming a learner's own work."""
 import io
+import json
 import tempfile
 import unittest
 import zipfile
@@ -7,7 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from test_exam import fixture
-from course import write
+from test_flexibility import database
+from course import read,write
 import export
 import package_check
 import synthesis
@@ -19,7 +21,8 @@ class Handoff(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.home=Path(temp.name)
         self.root=self.home/'课程'
-        synthesis.publish(self.root,fixture(self.root))
+        self.draft=fixture(self.root)
+        synthesis.publish(self.root,self.draft)
         self.old=self.home/'交付副本/个人学习'
         self.state=export.load_course(self.root)[-1]
 
@@ -108,3 +111,65 @@ class Handoff(unittest.TestCase):
             write(self.old/'导读.md','[原页](讲义.pdf#page=3)')
             with self.assertRaisesRegex(ValueError,'共 2 页'):
                 self.package(learner_dir=self.old)
+
+    def test_math_and_real_links_can_share_a_line(self):
+        note=r"""Δλ=[h/(m₀c)](1−cosφ) 与 $[x](1-y)$、\([x](y)\)
+$$
+[x](2t)
+$$ [原题](题.md)
+\[ [x](2t) \] ![图](图.png)
+[符号 $x$](讲义.pdf) [作业](无扩展名)
+价格 \$5 [资料](plan.md) \$6
+[A/B](1-notes) ![h/(mc)](1-diagram) [公式](1-cos.pdf)
+"""
+        self.assertEqual(list(package_check.references(note)),
+                         [(4,'题.md'),(5,'图.png'),(6,'讲义.pdf'),(6,'无扩展名'),(7,'plan.md'),
+                          (8,'1-notes'),(8,'1-diagram'),(8,'1-cos.pdf')])
+        write(self.old/'笔记.md',note.splitlines()[0])
+        with zipfile.ZipFile(self.package(learner_dir=self.old)) as z:
+            self.assertEqual(z.read('个人学习/笔记.md').decode(),note.splitlines()[0])
+
+    def test_ratio_in_notes_and_progress_does_not_hide_local_paths(self):
+        ratio=r'a:\lambda=2:1'
+        write(self.old/'笔记.md',f'{ratio}，数学式 ${ratio}$')
+        write(self.old/'进度.json',dict(self.state,handoff=ratio))
+        with zipfile.ZipFile(self.package(learner_dir=self.old)) as z:
+            self.assertEqual(json.loads(z.read('个人学习/进度.json'))['handoff'],ratio)
+        for path in (r'a:\lambda\题图.png',r'C:\lesson.pdf',r'D:\课件',r'E:/图.png'):
+            write(self.old/'笔记.md',ratio+'\n'+path)
+            with self.assertRaisesRegex(ValueError,'第 2 行疑似本机路径'):
+                self.package(learner_dir=self.old)
+
+    def test_approved_old_revision_is_scoped_to_current_requirements(self):
+        plan=read(self.draft)
+        card=plan['topics'][0]['cards'][0]
+        old=export.load_course(self.root)[2]['KS']['revision']
+        self.state['items']={'KS':dict(state='掌握',revision=old,note='原答')}
+        write(self.root/'00_课程档案/进度.json',self.state)
+        card['answer']=card['answer'].rstrip('。')
+        write(self.draft,plan)
+        synthesis.publish(self.root,self.draft)
+        current=export.load_course(self.root)[2]['KS']['revision']
+        self.assertNotEqual(current,old)
+        card['compatible_revisions']={current:[old,old]}
+        for changed in (False,True):
+            if changed: card['points'].append('说明样本数量')
+            write(self.draft,plan)
+            synthesis.publish(self.root,self.draft)
+            result=self.package()
+            with zipfile.ZipFile(result) as z:
+                self.assertEqual(json.loads(z.read('个人学习/进度.json')),self.state)
+                index=json.loads(z.read('知识点索引.json'))
+            for rows in (index,database(result.parent)['cards']):
+                for row in rows:
+                    self.assertEqual(row.get('legacy_revisions',[]).count(old),
+                                     int(row['id']=='KS' and not changed))
+
+    def test_malformed_compatibility_cannot_match_an_unknown_version(self):
+        plan=read(self.draft)
+        current=export.load_course(self.root)[2]['KS']['revision']
+        plan['topics'][0]['cards'][0]['compatible_revisions']={current:[None]}
+        write(self.draft,plan)
+        with self.assertRaisesRegex(ValueError,'compatible_revisions'):
+            synthesis.publish(self.root,self.draft)
+        self.assertEqual(export.load_course(self.root)[2]['KS']['revision'],current)

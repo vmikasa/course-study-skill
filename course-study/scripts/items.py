@@ -1,6 +1,7 @@
 """Separate study priorities, examinable claims, source positions and partial material."""
 import hashlib
 import json
+import re
 
 GRADES = ('S', 'A+', 'A', 'B')
 ORDER = [*GRADES, 'C', 'D', '待定']
@@ -51,6 +52,14 @@ def classify(item):
     if 'sprint' in item:
         from sprint import validate
         validate(item)
+    if 'compatible_revisions' in item:
+        approved=item['compatible_revisions']
+        def valid(value):
+            return isinstance(value,str) and re.fullmatch('[0-9a-f]{16}',value)
+        if not isinstance(approved,dict) or not all(
+                valid(current) and isinstance(prior,list) and all(map(valid,prior))
+                for current,prior in approved.items()):
+            raise ValueError(key+' 的 compatible_revisions 应从当前题目版本映射到已核实的旧版本列表')
     if 'teacher_hints' in item and (not isinstance(item['teacher_hints'],list)
             or not all(nonblank(v) for v in item['teacher_hints'])):
         raise ValueError(key+' 课堂提示应为文字列表')
