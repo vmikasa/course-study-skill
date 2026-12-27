@@ -76,11 +76,15 @@ def classify(item):
     return kind,level
 
 
-def revision(card):
-    # Preserve the old digest for unmodified exercises. Layout, explanatory
-    # detail and additional citations alone must not reset mastery.
-    fields=[card.get(k) for k in ('qid','goal','question','answer','basis','level','images')]
-    scope={k:card[k] for k in ('reminder','pending','exclusion','exam','points','variant','pitfall','cue') if card.get(k)}
+def revision(card, *, legacy=False):
+    # What a student has to do can change independently of the forecast.
+    keys=('qid','goal','question','answer','images')
+    more=('points',)
+    if legacy:
+        keys=(*keys[:-1],'basis','level','images')
+        more=('reminder','pending','exclusion','exam','points','variant','pitfall','cue')
+    fields=[card.get(k) for k in keys]
+    scope={k:card[k] for k in more if card.get(k)}
     if (card.get('sprint') or {}).get('brief'):
         scope['brief']=card['sprint']['brief']
     if scope: fields.append(scope)

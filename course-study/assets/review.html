@@ -70,6 +70,7 @@ main{min-width:0}
 @media(max-width:620px){#plan{padding:12px 14px}.routeLine{align-items:flex-start;gap:6px}.routeLine span{display:block;margin:2px 0}.routeLine button{font-size:13px;padding:4px 8px}}
 #practiceTip{padding:10px 14px;border-left:3px solid var(--teal);background:#e8f1ec;border-radius:0 8px 8px 0;font-size:14px;overflow-wrap:anywhere}
 #practiceTip b{color:var(--teal);margin-right:.8em}
+.formula{max-width:100%;vertical-align:middle;margin:.15em .1em}
 #forecast{margin:10px 0 15px;line-height:1.8;color:#285b4f;font-size:14px}
 .answer ol{padding-left:1.6em;margin:4px 0 12px}
 .answer p,.answer details{margin:8px 0}
@@ -105,7 +106,7 @@ main{min-width:0}
 <div class="wrap"><aside><div><div class="progress"><small>掌握进度</small><div><b id="percent">0%</b></div><div class="track"><div id="bar"></div></div><small id="count"></small></div>
 <div id="views"></div>
 <p id="legend">预览资料，分级尚未逐项复核。</p><p>换设备或更新资料前请导出进度。</p></div></aside>
-<main><div class="kicker" id="edition"></div><h1 id="name"></h1><div id="forecast" hidden></div><div id="practiceTip" hidden><b>练习提示</b><span></span></div><div id="limits"></div>
+<main><div class="kicker" id="edition"></div><h1 id="name"></h1><div id="forecast" hidden></div><details id="practiceTip" hidden><summary>练习提示</summary><span></span></details><div id="limits"></div>
 <section id="plan" hidden aria-label="全课导读">
 <div class="routeHead"><b>全课导读</b><button class="ghost" id="fold" aria-expanded="true">收起导读</button></div>
 <div id="coursePlan"><p class="text" id="courseGoal"></p><div id="routes"></div></div>
@@ -119,7 +120,8 @@ main{min-width:0}
 <label><input type="checkbox" id="closed" checked> 闭卷练习</label>
 <label><input type="checkbox" id="short" checked> 有精简答法时优先用</label>
 <label><input type="checkbox" id="known"> 包括已掌握</label>
-<details><summary>如何估算与取舍</summary>按下方章节和题型排题，留空表示不限。不受搜索、级别和错题筛选限制。默认按级别，同级优先错题和薄弱处，其余沿用手册顺序。合排时 S 和 A+ 同组，先看薄弱处，再优先短题。用时仅估算一次自测与核对。未单独估时的题暂按 3 分钟。计划不改变原始分级，退出可查看全部题目。</details></div>
+<label><input type="checkbox" id="filtered"><span id="scopeLabel">只排当前筛选</span></label>
+<details><summary>如何估算与取舍</summary>默认按章和题型排。主动筛选级别、错题、方法或搜索后，优先按当前列表排题，可取消勾选。默认按级别，同级优先错题和薄弱处，其余沿用手册顺序。合排时 S 和 A+ 同组，先看薄弱处，再优先短题。用时仅估算一次自测与核对。未单独估时的题暂按 3 分钟。计划不改变原始分级，退出可查看全部题目。</details></div>
 <div id="roundNote" role="status"></div><div id="roundLog"></div>
 <div id="roundPreview" hidden></div><button class="primary" id="roundApply" hidden></button></section>
 <div class="filters"><input id="search" type="search" placeholder="搜索题号、知识点或答案" aria-label="搜索">
@@ -150,19 +152,31 @@ function merge(p,force){
    const prev=Object.hasOwn(state.items,k)?state.items[k]:null;
    if(force||!prev||(v.updated||0)>(prev.updated||0))Object.defineProperty(state.items,k,{value:v,writable:true,enumerable:true,configurable:true});
  }
- if(force||!state.handoff)state.handoff=p.handoff??state.handoff;
- if(p.handoffs&&typeof p.handoffs==='object')state.handoffs=force?{...state.handoffs,...p.handoffs}:{...p.handoffs,...state.handoffs};
+ if(p.handoff!=null)state.handoff=p.handoff;
+ if(p.handoffs&&typeof p.handoffs==='object')state.handoffs={...state.handoffs,...p.handoffs};
 }
 try{const saved=JSON.parse(localStorage.getItem(key));if(saved)merge(saved,false)}catch{memoryOK=false}
 function save(){try{localStorage.setItem(key,JSON.stringify(state))}catch{memoryOK=false;$('info').textContent='浏览器无法保存，请导出进度。'}}
 const get=x=>Object.hasOwn(state.items,x.id)?state.items[x.id]:{};
-const stale=x=>!!(get(x).state&&get(x).revision!==x.revision);
+const matchesRevision=(x,rev)=>rev===x.revision||!!x.legacy_revisions?.includes(rev);
+const stale=x=>!!(get(x).state&&!matchesRevision(x,get(x).revision));
 function update(x,patch){
  touched(x,patch);
  const old=get(x), keep=stale(x)&&!('state' in patch);
  merge({version:1,course:data.id,items:{[x.id]:{...old,...patch,updated:Date.now(),qid:x.qid,revision:keep?old.revision:x.revision}}},true);save();
 }
-function el(parent,tag,cls,text){const n=document.createElement(tag);n.className=cls||''; if(text!=null)n.textContent=text;parent.append(n);return n}
+function el(parent,tag,cls,text){
+ const n=document.createElement(tag);n.className=cls||'';
+ if(typeof text==='string'&&data.formulas&&/[$\\]/.test(text)){
+   for(const part of text.split(/(\$\$?[^$\n]+?\$\$?|\\\(.+?\\\)|\\\[.+?\\\])/g)){
+     if(!Object.hasOwn(data.formulas,part)){n.append(part);continue}
+     const img=document.createElement('img');img.alt=part;img.className='formula';
+     img.onload=()=>{img.width=Math.round(img.naturalWidth/1.8)};
+     img.src='data:image/png;base64,'+data.formulas[part];n.append(img);
+   }
+ }else if(text!=null)n.textContent=text;
+ parent.append(n);return n
+}
 function btn(parent,text,fn,cls){const n=el(parent,'button',cls,text);n.onclick=fn;return n}
 const practice=x=>x.kind==='练习';
 const major=x=>practice(x)&&grades.includes(x.level);
@@ -185,6 +199,10 @@ if(formal){
 }
 $('depth').value=data.depth;
 const route=data.roadmap;
+function foldHints(){
+ if(!$('coursePlan').hidden&&route)$('fold').click();
+ for(const d of document.querySelectorAll('#unit details, #limits details, #practiceTip'))d.open=false;
+}
 const inChapter=(x,ch)=>!ch||(x.chapters||[x.chapter]).includes(ch);
 const topics=new Map((route?.topics||[]).map(x=>[x.id,x]));
 options('chapter',route?route.chapters.filter(c=>c.coverage!=='缺资料').map(c=>c.title):cards.flatMap(x=>x.chapters||[x.chapter]));
@@ -204,7 +222,7 @@ if(route){
     const why=el(col,'details');el(why,'summary','','为什么这样安排');el(why,'p','text',c.reason);
     if(c.coverage==='缺资料')continue;
     btn(row,'看本章',()=>{
-       clearRound();if($('closed').checked){reveal=false;hideFigures=true;openSet.clear()}
+       clearRound();$('filtered').checked=false;if($('closed').checked){reveal=false;hideFigures=true;openSet.clear();foldHints()}
        $('chapter').value=c.title;$('questionType').value=$('method').value='';$('search').value='';grade=firstLevel(cards.filter(x=>inChapter(x,c.title)));
        view=cards.some(x=>inChapter(x,c.title)&&major(x))?'全部重点':'其他范围';
        if(!$('coursePlan').hidden)$('fold').click();
@@ -216,7 +234,7 @@ function unitGuide(){
  const name=$('chapter').value,section=route?.chapters.find(c=>c.title===name);
  $('unit').hidden=!section;$('unit').replaceChildren();
  if(!section)return;
- const unit=el($('unit'),'details');unit.open=true;
+ const unit=el($('unit'),'details');unit.open=!formal||!$('closed').checked;
  el(unit,'summary','',name+' · '+section.priority);
  el(unit,'p','text',section.focus);
  el(unit,'p','reason text',section.reason);
@@ -232,6 +250,10 @@ function unitGuide(){
 }
 options('method',cards.flatMap(methods));
 for(const l of data.limitations)el($('limits'),'p','warning',l);
+if(route?.exam_info){
+ const block=el($('limits'),'details','supplement');
+ el(block,'summary','','本次考试须知');el(block,'p','text',route.exam_info);
+}
 for(const extra of data.supplemental){
  const block=el($('limits'),'details','supplement');
  el(block,'summary','',extra.title);el(block,'p','text',extra.text);
@@ -253,12 +275,13 @@ $('full').onclick=()=> $('full').classList.toggle('native');
 function showCard(x){
  const planned=round?.lookup.get(x.id);
  const item=get(x), box=el($('list'),'article'), tag=el(box,'div','labels');
- el(tag,'span','tag '+x.level,x.level);el(tag,'span','',(x.chapters||[x.chapter]).join(' / '));if(!practice(x))el(tag,'span','tag',x.kind);if(x.method)el(tag,'span','tag',round?.closed?x.qid:x.method);
+ const blind=practice(x)&&(!!round?.closed||(formal&&!round&&!reveal));
+ el(tag,'span','tag '+x.level,x.level);el(tag,'span','',(x.chapters||[x.chapter]).join(' / '));if(!practice(x))el(tag,'span','tag',x.kind);if(x.method)el(tag,'span','tag',blind?x.qid:x.method);
  el(tag,'span','spacer');btn(tag,item.star?'★ 已收藏':'☆ 收藏',()=>{update(x,{star:!item.star});render()},'ghost');
  if(x.sprint?.minutes)el(tag,'span','tag',(planned?.compact?'精简 · ':'')+'约 '+(planned?.cost||x.sprint.minutes)+' 分钟'+(x.sprint.estimated?' · 粗估':''));
  if(planned&&round.tried.has(x.id))el(tag,'span','tag','本轮已练');
  if(x.images.length&&$('depth').value!=='A')el(tag,'span','tag','课件图 × '+x.images.length);
- const blind=practice(x)&&(!!round?.closed||(formal&&!round&&!reveal&&$('depth').value!=='A'));
+ const quick=formal&&practice(x)&&!round&&$('depth').value==='A';
  const hintsStart=box.childElementCount;
  el(box,'h3','',x.title);
  const topic=topics.get(x.topic);
@@ -282,8 +305,11 @@ function showCard(x){
  if(!practice(x)&&x.question)el(box,'p','text',x.question);
  if(!practice(x)&&x.answer)el(box,'p','text','已有材料　'+x.answer);
  const guidance=blind?[...box.children].slice(hintsStart):[];
+ if(quick)for(const n of [...box.children].slice(hintsStart))n.hidden=true;
+ if(planned?.partial)el(box,'p','warning','只口述起步条件或一个得分点，完整作答留待复验。');
+ if(practice(x)&&x.pending)el(box,'p','minor','考试信息待核，题目可练。');
  if(practice(x)&&stale(x))el(box,'div','warning','题意或要求已更新，请重新判断掌握状态。');
- if($('depth').value!=='A'){
+ if($('depth').value!=='A'||quick){
    function figures(parent,images){
      for(const img of images){
        const f=el(parent,'figure'), pic=el(f,'img');f.dataset.role=img.role||'reference';pic.loading='lazy';pic.src=data.images[img.ref];pic.alt=img.caption;pic.tabIndex=0;
@@ -305,39 +331,48 @@ function showCard(x){
    const prompt=el(box,'div','prompt');el(prompt,'div','minor',x.type+'  /  '+x.qid);el(prompt,'p','text',x.question);
    const toggle=btn(prompt,'',()=>{if(openSet.has(x.id))openSet.delete(x.id);else openSet.add(x.id);sync()});
    const ans=el(prompt,'div','answer text');let target=ans;
-   if(planned?.compact){
+   if(planned?.compact||(quick&&x.sprint?.brief)){
       el(ans,'b','','精简答法');el(ans,'p','',x.sprint.brief);
-      target=el(ans,'details','full');el(target,'summary','','完整答案与自评要点');
+      target=el(ans,'details','full');el(target,'summary','',quick?'查看完整答案':'完整答案与自评要点');
    }
    el(target,'b','','参考答案');el(target,'div','',x.answer);
-   if(x.points){
+   if(x.points&&!quick){
       el(target,'b','','自评要点');
       const parts=el(target,'ol');for(const p of x.points)el(parts,'li','',p);
    }
-   if(x.pitfall)el(target,'div','warning','易失分　'+x.pitfall);
-   if(x.cue)el(target,'div','reason text','记忆提示　'+x.cue);
-   if(x.variant){
+   if(x.pitfall&&!quick)el(target,'div','warning','易失分　'+x.pitfall);
+   if(x.cue&&!quick)el(target,'div','reason text','记忆提示　'+x.cue);
+   if(x.variant&&!quick){
       el(target,'p','text','换题再练 · 模拟　'+x.variant.question);
       const v=el(target,'details');el(v,'summary','','核对变式');el(v,'div','text',x.variant.answer);
    }
    if(x.detail&&$('depth').value==='C')el(target,'p','text',x.detail);
    function sync(){
      ans.hidden=!(reveal!==openSet.has(x.id));
-     for(const n of guidance)n.hidden=ans.hidden;
+     for(const n of guidance)n.hidden=quick||ans.hidden;
      if(withAnswer.length&&!ans.hidden&&!ans.querySelector('figure'))figures(ans,withAnswer);
      toggle.textContent=ans.hidden?'查看答案':'收起答案';toggle.setAttribute('aria-expanded',!ans.hidden);
    }
    sync();
    }else if(x.detail&&$('depth').value==='C')el(box,'p','text',x.detail);
-   if(x.reminder)el(blind?ansFor(box):box,'div','reason text','教师提醒　'+x.reminder);
-   if(x.evidence.length){const ev=el(blind?ansFor(box):box,'details');el(ev,'summary','','课堂证据与出处');for(const t of x.evidence)el(ev,'div','text',t)}
+   if(x.reminder&&!quick)el(blind?ansFor(box):box,'div','reason text','教师提醒　'+x.reminder);
+   if(x.evidence.length&&!quick){const ev=el(blind?ansFor(box):box,'details');el(ev,'summary','','课堂证据与出处');for(const t of x.evidence)el(ev,'div','text',t)}
  }
- if(practice(x)){
+ if(planned?.partial){
+   btn(box,round.tried.has(x.id)?'撤销口述记录':'已口述，待完整练习',()=>{
+     if(round.tried.has(x.id))round.tried.delete(x.id);else round.tried.add(x.id);
+     progressRound();render();
+   });
+ }else if(practice(x)){
  const foot=el(box,'footer','row');
  for(const s of ['掌握','未掌握'])btn(foot,s,()=>{update(x,{state:!stale(x)&&item.state===s?'':s});render()},!stale(x)&&item.state===s?'on':'');
  btn(foot,item.wrong?'移出错题':'记为错题',()=>{update(x,item.wrong?{wrong:false}:{wrong:true,state:'未掌握'});render()},'ghost');
  }
  const notes=el(box,'details');el(notes,'summary','',item.note?'我的批注':'添加批注');const t=el(notes,'textarea');t.value=item.note||'';t.setAttribute('aria-label','我的批注');t.oninput=()=>update(x,{note:t.value});
+}
+function filterList(){
+ $('filtered').checked=!!(grade||view!=='全部重点'||$('search').value.trim()||$('method').value);
+ render();
 }
 function render(){
  if(!cards.length)return;
@@ -360,29 +395,38 @@ function render(){
  const main=scoped.filter(x=>major(x)&&byType(x)&&(!formal||((!grade||grade===x.level)&&inChapter(x,$('chapter').value)))), n=main.filter(done).length, pct=(main.length?Math.round(n*100/main.length):0)+'%';
  $('percent').textContent=$('bar').style.width=pct;$('count').textContent=(formal?(grade||'全部')+'　':'')+n+' / '+main.length+' 个重点已掌握';
  $('views').replaceChildren();$('levels').replaceChildren();$('list').replaceChildren();
- for(const [k,fn] of Object.entries(views)){const v=btn($('views'),k,()=>{view=k;grade='';render()},view===k?'on':'');el(v,'span','',cards.filter(x=>inChapter(x,$('chapter').value)&&fn(x)).length)}
+ for(const [k,fn] of Object.entries(views)){const v=btn($('views'),k,()=>{view=k;grade='';filterList()},view===k?'on':'');el(v,'span','',cards.filter(x=>inChapter(x,$('chapter').value)&&fn(x)).length)}
  let rows=selected.filter(byType);
- for(const g of ['',...new Set(rows.map(x=>x.level))])btn($('levels'),g||'全部',()=>{grade=g;render()},g===grade?'on':'');
+ for(const g of ['',...new Set(rows.map(x=>x.level))])btn($('levels'),g||'全部',()=>{grade=g;filterList()},g===grade?'on':'');
  const q=$('search').value.trim().toLowerCase();
  rows=rows.filter(x=>(!grade||grade===x.level)&&(!$('method').value||methods(x).includes($('method').value))&&(!q||[x.id,x.qid,x.type,...x.images.flatMap(im=>[im.caption,im.text]),x.teacher_hints,x.title,x.answer,x.question,x.goal,x.detail,x.points,x.cue,x.pitfall,x.variant?.question,x.variant?.answer,x.basis,x.exam,x.pending,x.content,x.kind,x.reminder,x.exclusion,x.topic,topics.get(x.topic)?.title,x.lessons,get(x).note].join(' ').toLowerCase().includes(q)));
+ if(!round&&!proposal){
+   filteredRows=rows.filter(major);
+   $('scopeLabel').textContent='只排当前筛选（'+filteredRows.length+' 题）';
+ }
  $('info').textContent=rows.length+' 项'+(memoryOK?'':'　请导出进度，本地保存不可用');
  $('diagrams').hidden=$('depth').value==='A'||!rows.some(x=>x.images.some(im=>!practice(x)||!im.role||im.role==='reference'));
  $('diagrams').setAttribute('aria-pressed',String(hideFigures));
  $('diagrams').textContent=hideFigures?(round?.closed?'显示原图（可能含答案）':'显示课件图'):'遮住课件图';
- $('show').hidden=$('depth').value==='A'||!rows.some(practice);$('show').textContent=reveal?'隐藏全部答案':formal&&!round?'直接背诵 · 展开全部':'展开全部答案';
+ $('show').hidden=(!formal&&$('depth').value==='A')||!rows.some(practice);$('show').textContent=reveal?'隐藏全部答案':formal&&!round?'直接背诵 · 展开全部':'展开全部答案';
  if(!rows.length)el($('list'),'p','empty','没有符合条件的项目。试试其他筛选条件。');
  rows.forEach(showCard);
 }
 $('questionType').oninput=()=>{if(proposal)clearRound();grade='';render()};
 for(const k of ['search','chapter','method','depth'])$(k).oninput=render;
 if(formal){
- $('search').oninput=()=>{if($('search').value.trim())grade='';render()};
- $('chapter').oninput=()=>{clearRound();$('questionType').value='';if($('closed').checked){reveal=false;hideFigures=true;openSet.clear()}grade=firstLevel(cards.filter(x=>inChapter(x,$('chapter').value)));render()};
+ $('search').oninput=()=>{if($('search').value.trim())grade='';filterList()};
+ $('method').oninput=filterList;
+ $('chapter').oninput=()=>{clearRound();$('questionType').value='';if($('closed').checked){reveal=false;hideFigures=true;openSet.clear();foldHints()}grade=firstLevel(cards.filter(x=>inChapter(x,$('chapter').value)));$('filtered').checked=!!($('search').value.trim()||$('method').value||view!=='全部重点');render()};
+ $('depth').oninput=()=>{
+   if($('depth').value==='A'){reveal=true;hideFigures=false;$('closed').checked=false;openSet.clear()}
+   render();
+ };
 }
 $('diagrams').onclick=()=>{hideFigures=!hideFigures;render()};
 $('show').onclick=()=>{
  reveal=!reveal;
- if(formal&&!round){hideFigures=!reveal;$('closed').checked=!reveal}
+ if(formal&&!round){hideFigures=!reveal;$('closed').checked=!reveal;if(!reveal)foldHints()}
  openSet.clear();render()
 };
 function download(content,name,type){
@@ -391,5 +435,7 @@ function download(content,name,type){
 $('save').onclick=()=>download(JSON.stringify(state,null,2),data.name+'_学习进度.json','application/json');
 $('import').onclick=()=>$('file').click();
 $('file').onchange=async e=>{try{const p=JSON.parse((await e.target.files[0].text()).replace(/^\uFEFF/,''));validate(p);const next=deltaItems(p);if(confirm('更新 '+Object.keys(next.items).length+' 条进度？同题以这份文件为准，未包含的题会保留。')){merge(next,true);delete $('unit').dataset.chapter;clearRound();save();render()}}catch(err){alert('无法导入。'+err.message)}finally{e.target.value=''}};
-mountPlanner();render();
+mountPlanner();
+if(formal&&data.depth==='A')$('depth').oninput();
+else{if(formal&&$('closed').checked&&cards.some(major))foldHints();render()}
 </script></html>

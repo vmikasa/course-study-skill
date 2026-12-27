@@ -25,6 +25,7 @@ const path=require('node:path'),assert=require('node:assert/strict');
       await page.screenshot({path:path.join(dir,'全课-'+w+'.png')});
       assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
     }
+    if(await page.locator('#coursePlan').isHidden())await page.locator('#fold').click();
     await page.locator('.routeLine button').first().click();
     assert(await page.locator('#unit').isVisible());
     for(const section of route.chapters.filter(s=>s.coverage!=='缺资料')){

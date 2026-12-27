@@ -130,14 +130,14 @@ class NewWorkflow(unittest.TestCase):
         write(image,image.read_bytes()+b'changed')
         with self.assertRaises(ValueError): create(self.root)
 
-    def test_changed_reminder(self):
+    def test_exam_hint_does_not_change_required_answer(self):
         sample.sample(self.root)
         rev=load_course(self.root)[2]['K1']['revision']
         p=self.root/LESSONS/'01.json'
         doc=read(p)
         doc['cards'][0]['reminder']='过去考过'
         write(p,doc)
-        self.assertNotEqual(rev,load_course(self.root)[2]['K1']['revision'])
+        self.assertEqual(rev,load_course(self.root)[2]['K1']['revision'])
 
     def test_review_limits(self):
         self.assertEqual(operations.merge([[400,500],[100,490],[500,800]],1000),[[100,800]])

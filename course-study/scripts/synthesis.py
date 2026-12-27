@@ -5,7 +5,7 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
-from course import LESSONS, PROFILE, NOTES, NOTES_HEADER, notes_path, read, write, ident, inside
+from course import LESSONS, PROFILE, NOTES, NOTES_HEADER, notes_path, read, write, ident, inside, digest
 from delivery import canonical
 from items import ORDER, PRACTICE, classify, merge_items, nonblank
 
@@ -33,6 +33,21 @@ def chapters(item, doc):
     return names
 
 
+def course_materials(root, cfg):
+    """Private source index. A changed file requests review, never a grade change."""
+    folder=inside(root,'02_课件与教材')
+    paths=set(folder.rglob('*')) if folder.is_dir() else set()
+    for row in cfg.get('inventory',[]):
+        if row.get('mode')=='reference' and row.get('path'):
+            paths.add(Path(row['path']))
+    for p in sorted(paths):
+        if p.is_symlink() or p.name.startswith(('~$','.')): continue
+        if p.suffix.lower() not in ('.ppt','.pptx','.pdf') and not (
+            p.name.endswith('.检索.md') or p.stem=='复习大纲'): continue
+        if p.is_relative_to(folder) and not p.resolve().is_relative_to(folder): continue
+        yield p, digest(p) if p.is_file() else '未找到'
+
+
 def inputs(root):
     """Keep source text local. A lesson can supply prose as well as separate cards."""
     c = read(inside(root, PROFILE))
@@ -58,6 +73,12 @@ def inputs(root):
             src[ref] = x
     sig = {k:canonical(v) for k,v in src.items()}
     sig['@course'] = canonical(meta)
+    materials={}
+    for path,stamp in course_materials(root,c):
+        name=str(path.relative_to(root) if path.is_relative_to(root) else path)
+        sig['@资料/'+name]=stamp
+        materials[name]=str(path)
+    if materials: meta['课件与大纲']=materials
     return meta, src, sig
 
 
@@ -87,6 +108,8 @@ def changes(plan, sig, src):
     if plan and plan.get('mode') == exam.MODE:
         # A later lecture can revisit a completed chapter without citing its old topics.
         scope = {ch['title'] for ch in plan['chapters']}
+        if any(k.startswith('@资料/') for k in delta) or '@course' in delta:
+            report['chapters']=list(ch['title'] for ch in plan['chapters'] if ch['coverage']!='缺资料')
         for ref in added + changed:
             if ref in src and '/' not in ref:
                 report['chapters'] = unique(report['chapters'] + [
@@ -234,7 +257,7 @@ def prepare(root, preview=False, chapter=None):
     else:
         # Preserve previous chapters. Lesson boundaries never generate question candidates.
         plan=dict(course=meta['id'],inputs=sig,mode=exam.MODE,
-                  chapters=(prior or {}).get('chapters',[]),
+                  chapters=list((prior or {}).get('chapters',[])),
                   topics=(prior or {}).get('topics',[]),overview=(prior or {}).get('overview',''))
         if prior and prior.get('mode') in exam.LEGACY:
             exam.migrate(plan,prior)
@@ -247,6 +270,10 @@ def prepare(root, preview=False, chapter=None):
     # Carry only the reviewed, shareable summary across chapters. Raw student notes stay local.
     plan['exam_info']=(prior or {}).get('exam_info','')
     plan['teaching']=(prior or {}).get('teaching','')
+    delta=changes(prior,sig,src)
+    if prior and not preview:
+        # A new draft inherits the latest inputs, not proof that earlier chapters were reviewed.
+        plan['review_chapters']=unique(prior.get('review_chapters',[])+delta['chapters'])
     notes_path(root)
     stamp,info=supplements(root,prior)
     key=[sig,prior,plan['mode'],chapter]
@@ -272,7 +299,8 @@ def prepare(root, preview=False, chapter=None):
     index=material(root,folder,meta,src)
     relevant=[k for k,v in index.items() if not chapter or chapter in v['chapters']]
     report=dict(draft=str(path),sources=str(folder/'资料对照.json'),chapter=chapter,
-                lessons=relevant,mode=plan['mode'],changes=changes(prior,sig,src))
+                lessons=relevant,mode=plan['mode'],changes=delta)
+    if plan.get('review_chapters'): report['待复核章节']=read(path).get('review_chapters',[])
     if meta.get('exam_context'):
         report['考试信息']='请核对资料对照中的 exam_context，将可分享的要点整理到方案的 exam_info，注明来源和不确定处。'
     if stamp or info['有变动']:
@@ -390,6 +418,13 @@ def assemble(plan, src):
                 if not card['images']:
                     del card['images']
             kind,level = classify(card)
+            if plan.get('mode')==exam.MODE and kind==PRACTICE and nonblank(card.get('pending')):
+                # Only an explicit judgment can distinguish an exam prediction from a suspect answer.
+                if any(nonblank(row.get('pending')) and row.get('pending_scope')!='考试' for row in (x,t)):
+                    kind='待查问题'
+                    card.update(kind=kind,level='待定')
+                    for field in ('answer','points','sprint','detail','cue','pitfall','variant','images'):
+                        card.pop(field,None)
             if kind==PRACTICE or card.get('qid'):
                 qid=ident(card.get('qid'))
                 if qid in qids:
@@ -427,6 +462,7 @@ def validate(root, plan):
     meta,src,sig = inputs(root)
     if plan.get('course')!=meta['id'] or plan.get('inputs')!=sig:
         raise ValueError('课程来源已变化，请运行 synthesis.py prepare 并复核相关知识点 '+str(changes(plan,sig,src)))
+    texts(plan.get('review_chapters',[]),'review_chapters')
     course, items = assemble(plan,src)
     if plan.get('mode') in (exam.MODE,*exam.LEGACY):
         course['exam']=exam.check(plan,items)
@@ -440,7 +476,9 @@ def preflight(root,path):
     course,items=validate(root,plan)
     if 'exam' not in course:
         raise ValueError('请先准备章节方案')
-    return exam.summary(items)
+    report=exam.summary(items)
+    if plan.get('review_chapters'): report['待复核章节']=plan['review_chapters']
+    return report
 
 
 def publish(root,path):
@@ -457,6 +495,7 @@ def publish(root,path):
         raise ValueError('已有版本内容不符')
     write(inside(root,POINTER),dict(version=h))
     report=dict(version=h, chapters=len(course['chapters']),topics=len(course['topics']), items=len(items))
+    if plan.get('review_chapters'): report['待复核章节']=plan['review_chapters']
     if 'exam' in course:
         report['exam']=exam.summary(items)
     return report
@@ -472,9 +511,10 @@ def status(root):
                    for n in d.get('chapters',[d.get('chapter')]) if n and n not in finished)
     notes_path(root)
     _,info=supplements(root,plan)
+    review=unique((plan or {}).get('review_chapters',[])+delta['chapters'])
     return dict(version=canonical(plan) if plan else None,
-                current=bool(plan and plan['inputs']==sig and not info['有变动']),
-                待整理章节=unique(pending+delta['chapters']+info['涉及章节']),
+                current=bool(plan and plan['inputs']==sig and not info['有变动'] and not review),
+                待复核章节=review,待整理章节=unique(pending+review+info['涉及章节']),
                 用户的补充=info,changes=delta)
 
 

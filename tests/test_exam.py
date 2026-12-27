@@ -55,6 +55,11 @@ class Exam(unittest.TestCase):
         write(folder/'复习大纲.md','计算与解释')
         write(folder/'例题.pdf',b'slides')
         write(folder/'我的学习档案.md','PRIVATE-LEARNER')
+        with self.assertRaisesRegex(ValueError,'来源已变化'): create(self.root)
+        self.path=Path(syn.prepare(self.root)['draft'])
+        self.p=read(self.path)
+        self.assertEqual(self.p.pop('review_chapters'),['统计'])
+        self.publish()
         for size in 'ABC':
             out=create(self.root,package=size)
             with zipfile.ZipFile(next(out.glob('*.zip'))) as z:
