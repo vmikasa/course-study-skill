@@ -20,10 +20,10 @@ from items import GRADES, ORDER, PRACTICE, classify, major, merge_items, revisio
 ASSETS=Path(__file__).resolve().parents[1]/'assets'
 GUIDE="""Codex 本地使用时，将 ZIP 解压到独立课程目录，以该目录打开新会话。可以直接说“带我复习这门课”。换包时保留旧目录，请导师核对课程后接续你的个人档案和完整进度。
 
-无法打开 ZIP 时，请先手动解压，提供 START_HERE.md、本课带学建议.md、考试信息.md、课程总览.md 和本章教学资料、会话接力、大纲与相关课件。
+无法打开 ZIP 时，请先手动解压，提供 START_HERE.md、本课带学建议.md、考试信息.md、课程总览.md、已有的个人学习目录和本章教学资料、会话接力、大纲与相关课件。
 网页版一门课一个项目，一章一个会话。把导师给出的个人档案和最新小结保存在自己的项目里。可将下面一段作为项目指令。
 
-请按 START_HERE.md 和本课带学建议带我备考。先读已有个人档案和最新进度，首次只问影响计划的问题。开章先读相关大纲和课件原文，重要例题和图示回原页。让我独立练习，暂缓先征得同意。结束时更新本章小结，说明下次从哪一步继续。
+请按 START_HERE.md 和本课带学建议带我备考。先读个人学习目录里的档案、补充需求和最新进度。沿用已谈妥的安排，只问会改变计划的未知情况。开章先读相关大纲和课件原文，重要例题和图示回原页。让我独立练习，暂缓先征得同意。结束时更新本章小结，说明下次从哪一步继续。
 
 换会话请带上最新进度或交接摘要。静态课程包中的进度是导出时的快照。可从离线手册导出最新进度，也可将各章单独产生的进度增量依次导入手册。
 """
@@ -417,11 +417,39 @@ def courseware_files(root,c):
     return files
 
 
-def create(root,depth=None,package=None,formats='zip,html',progress=None,personal=False,prompt=None,extras=(),no_courseware=False,no_progress=False):
+def check_portable(name, text):
+    """Catch common local paths in the handoff. Never rewrite the learner's words."""
+    local=re.search(r'(?i)\bfile://|(?<![a-z0-9_])[a-z]:[\\/]|\\\\[^\\/\s]+\\|(?<![\w./])/(?:home|Users|mnt)/',text)
+    if local:
+        line=text.count('\n',0,local.start())+1
+        raise ValueError(f'{name} 第 {line} 行疑似本机路径，请在交付副本中改用包内相对位置或资料名和页码')
+
+
+def learner_notes(folder):
+    notes={}
+    for name in ('我的学习档案.md','我的补充需求.md'):
+        p=inside(folder,name)
+        if p.is_file():
+            text=p.read_text('utf-8-sig')
+            check_portable(name,text)
+            if text.strip(): notes['个人学习/'+name]=text
+    return notes
+
+
+def create(root,depth=None,package=None,formats='zip,html',progress=None,personal=False,prompt=None,extras=(),no_courseware=False,no_progress=False,learner_dir=None):
     root=root.resolve()
+    if no_progress and (personal or progress or prompt or learner_dir):
+        raise ValueError('空白分享版不接受个人目录、进度、私人提示词或个性化排序')
+    folder=learner_dir or root/'00_课程档案'
+    if learner_dir and not folder.is_dir(): raise NotADirectoryError(folder)
+    # Never fall back to the producer's progress for a different learner.
+    saved=inside(folder,'进度.json') if learner_dir else None
+    if saved and saved.is_file() and not progress:
+        progress=saved
     if progress and not progress.exists(): raise FileNotFoundError(progress)
-    if no_progress and (personal or progress): raise ValueError('不带进度时不能同时指定进度或个性化排序')
-    c,docs,cards,images,state=load_course(root,progress,no_progress=no_progress)
+    c,docs,cards,images,state=load_course(root,progress,no_progress=no_progress or (learner_dir is not None and not progress))
+    if saved and saved.is_file() and progress!=saved:
+        validate_progress(read(saved),c['id'])
     _,supplement=synthesis.supplements(root,synthesis.active(root))
     if supplement['有变动']:
         warnings.warn('用户的补充或指定目录有变化。请运行 synthesis.py status 核对，本次导出沿用已有整理结果。')
@@ -437,7 +465,16 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
     decks=courseware_files(root,c) if 'zip' in targets and package!='A' and not no_courseware else {}
     roadmap=c.get('_map')
     formal=bool(roadmap and roadmap.get('exam'))
-    prefix=safe(title)+('_个性化' if personal else '')
+    notes=learner_notes(folder) if 'zip' in targets and not no_progress else {}
+    if learner_dir and not progress and not notes:
+        raise ValueError('指定目录没有学习档案、补充需求或进度，请核对个人学习目录')
+    if prompt and 'zip' in targets:
+        notes['导师偏好.md']=prompt.read_text('utf-8-sig')
+        check_portable('导师偏好.md',notes['导师偏好.md'])
+    snapshot=json.dumps(state,ensure_ascii=False,indent=2)
+    if targets.intersection({'zip','html'}): check_portable('进度.json',snapshot.replace('\\\\','\\'))
+    edition='分享版' if no_progress else '个人版'
+    prefix=safe(title)+'_'+edition+('_弱项优先' if personal else '')
     items=ranked(cards,state,personal)
     suffix='_SAB考前答题手册' if formal else '_SAB综合复习'
     main=[x for x in items if major(x)]
@@ -455,7 +492,7 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
         *x.get('points',[]),*(x.get('variant') or {}).values()
     ))) if 'html' in targets else {}
     version=sha(json.dumps([title,roadmap,items,state,depth,package,docs,c['outline'],c['notices'],c['limitations'],personal,sorted(targets),
-          digest(prompt) if prompt else None,[(str(f),digest(inside(root,f))) for f in extras],
+          edition,notes,[(str(f),digest(inside(root,f))) for f in extras],
           [(name,digest(p)) for name,p in decks.items()],
           math,
           digest(sprint.__file__),digest(ASSETS/'sprint.js'),digest(exam.__file__),digest(synthesis.__file__),digest(ASSETS/'review.html'),digest(ASSETS/'start.md'),digest(ASSETS/'tutor-entry.md'),digest(__file__)],sort_keys=True,ensure_ascii=False).encode())[:12]
@@ -507,7 +544,7 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
                         for t in roadmap['topics'] if ids.intersection(t['items'])]}
             public_map.pop('exam')
         data=dict(name=title,id=c['id'],grades=GRADES,roadmap=public_map,cards=visible,formal=formal,limitations=c['limitations'],depth=depth,
-                  progress=state,personal=personal,images={},formulas=math,supplemental=extras_text)
+                  progress=state,personal=personal,shared=no_progress,images={},formulas=math,supplemental=extras_text)
         for key in sorted(selected):
             b=images[key]
             ext=key.split('.')[-1].replace('jpg','jpeg')
@@ -520,7 +557,14 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
         if formal:
             files['复习/SAB考前答题手册.md']=files.pop('复习/SAB综合背诵.md')
             if main: files['练习/闭卷抽查.md']=exam.recall(main)
-        if prompt: files['导师偏好.md']=prompt.read_text('utf-8-sig')
+        if no_progress:
+            intro='分享版从空白进度开始，可在学习时建立自己的档案。'
+        else:
+            notes['个人学习/进度.json']=snapshot
+            files.update(notes)
+            intro='个人版。先接续已有记录。'+'\n\n'+'\n'.join(
+                f'- [{Path(name).name}]({name})' for name in notes)
+        files['START_HERE.md']=files['START_HERE.md'].replace('## 第一次带学和续学',intro+'\n\n## 第一次带学和续学')
         chapter_files(files,c,docs,cards,package)
         if decks:
             links=[]
@@ -539,7 +583,8 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
                 ('\n\n待核　'+x['pending'] if x.get('pending') else '') for x in exercises)
         else:
             files['练习/题库.md']='暂无可直接练习的 SAB 题目，请先查看课程总览和已有资料。'
-        files['学习进度.json']=json.dumps(state,ensure_ascii=False,indent=2)
+        # Older tools read the immutable export snapshot at the root.
+        files['学习进度.json']=snapshot
         files['知识点索引.json']=json.dumps([{k:x[k] for k in
             ['id','qid','kind','revision','legacy_revisions','title','chapter','chapters','lessons','topic','sources','level','type','exam','pending','forecast','teacher_hints','sprint'] if k in x}
             for x in visible],ensure_ascii=False,indent=2)
@@ -565,7 +610,7 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
         with zipfile.ZipFile(buf) as z:
             if z.testzip(): raise ValueError('ZIP 校验失败')
         put(prefix+'_AI学习包.zip',buf.getvalue())
-        put('如何开始学习.txt',GUIDE)
+        put('如何开始学习.txt',edition+' · '+('空白进度' if no_progress else '随包记录以 START_HERE.md 所列为准')+'\n\n'+GUIDE)
     for rel,value in deliver.items():
         dest=inside(out,rel)
         if dest.exists() and dest.read_bytes()!=value: raise ValueError(f'已有不同内容，保留手动修订 {dest}')
@@ -580,8 +625,9 @@ if __name__=='__main__':
     for k in ['depth','package']: cli.add_argument('--'+k,choices=list('ABC'))
     cli.add_argument('--formats',default='zip,html')
     cli.add_argument('--progress',type=Path)
-    cli.add_argument('--no-progress',action='store_true',help='另导出空白进度，不带本地作答、批注和接力小结')
-    cli.add_argument('--personal',action='store_true')
+    cli.add_argument('--learner-dir',type=Path,help='使用已核对的个人学习目录，替代制作目录中的个人记录')
+    cli.add_argument('--share','--no-progress',dest='no_progress',action='store_true',help='分享版，不附个人记录和私人提示词')
+    cli.add_argument('--personal',action='store_true',help='同级弱项优先。个人版默认已带档案，无需此参数')
     cli.add_argument('--no-courseware',action='store_true',help='不附带学课件目录中的整套课件和检索稿')
     cli.add_argument('--prompt',type=Path)
     cli.add_argument('--extra',dest='extras',type=Path,action='append',default=[])

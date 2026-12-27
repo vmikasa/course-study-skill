@@ -99,7 +99,7 @@ def demo(root):
     course.write(draft, plan)
     synthesis.publish(root, draft)
     evidence.reconcile(root, "K4", "仅图", "虚构示例，无原始音频。", "按共同基线比较，未标数值。")
-    return export.create(root)
+    return export.create(root,no_progress=True)
 
 
 if __name__ == "__main__":

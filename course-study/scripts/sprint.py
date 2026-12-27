@@ -41,7 +41,7 @@ def handoff(cid, chapter, cards):
     import json
     stub = json.dumps(dict(course=cid,version=1,chapter=chapter,delta=True,items={}), ensure_ascii=False)
     lines = ['# '+chapter+' · 会话接力',
-             '从最新进度里本章的交接和批注开始，结合 START_HERE.md 与教学资料决定先练哪一步。表内分钟只估自测与核对。',
+             '先看 START_HERE.md 和个人学习目录里的档案、补充需求及最新进度。结合本章交接和教学资料决定先练哪一步。表内分钟只估自测与核对。',
              '结束时给出接力小结和可复制或下载的 JSON 增量。沿用下方课程、版本、章节和 delta，只在 items 写本轮实际练过的题。',
              '```json\n'+stub+'\n```',
              'items 的键用下表 id。每项照抄 qid 和 revision，state 填“掌握”“未掌握”或空字符串。能按题目要求独立写对才记掌握。只听过、只提问或暂缓的留在小结。部分完成时写清提示点和未验步骤。',

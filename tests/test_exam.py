@@ -100,7 +100,8 @@ class Exam(unittest.TestCase):
             index={v['id']:v for v in json.loads(z.read('知识点索引.json'))}
             self.assertNotEqual(index['KS']['revision'],state['items']['KS']['revision'])
             self.assertEqual(index['KA']['revision'],state['items']['KA']['revision'])
-            for n in z.namelist(): self.assertNotIn(b'PRIVATE-LEARNER',z.read(n))
+            self.assertEqual(z.read('个人学习/我的学习档案.md'),b'PRIVATE-LEARNER')
+            self.assertEqual(json.loads(z.read('个人学习/进度.json')),state)
         shared=create(self.root,no_progress=True)
         with zipfile.ZipFile(next(shared.glob('*.zip'))) as z:
             self.assertEqual(json.loads(z.read('学习进度.json')),dict(version=1,course=c['id'],items={}))

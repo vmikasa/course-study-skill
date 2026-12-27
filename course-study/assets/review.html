@@ -136,7 +136,7 @@ main{min-width:0}
 <script>
 'use strict';
 const $=id=>document.getElementById(id), data=JSON.parse($('db').textContent), cards=data.cards;
-const key='study.1.'+data.id;
+const key=(data.shared?'study.shared.1.':'study.1.')+data.id;
 const formal=!!data.formal;
 const grades=data.grades;
 const firstLevel=rows=>formal?(grades.find(g=>rows.some(x=>x.level===g&&x.kind==='练习'))||''):'';
