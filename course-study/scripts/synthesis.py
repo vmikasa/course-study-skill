@@ -246,6 +246,7 @@ def prepare(root, preview=False, chapter=None):
                 plan['chapters'].append(dict(title=name,coverage='部分',priority='待定',focus='',reason=''))
     # Carry only the reviewed, shareable summary across chapters. Raw student notes stay local.
     plan['exam_info']=(prior or {}).get('exam_info','')
+    plan['teaching']=(prior or {}).get('teaching','')
     notes_path(root)
     stamp,info=supplements(root,prior)
     key=[sig,prior,plan['mode'],chapter]
@@ -415,6 +416,10 @@ def assemble(plan, src):
         raise ValueError('exam_info 须为可分享的考试信息文字')
     if nonblank(plan.get('exam_info')):
         course['exam_info']=plan['exam_info'].strip()
+    if not isinstance(plan.get('teaching',''),str):
+        raise ValueError('teaching 须为可分享的本课带学建议')
+    if nonblank(plan.get('teaching')):
+        course['teaching']=plan['teaching'].strip()
     return course,items
 
 

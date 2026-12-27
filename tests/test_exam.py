@@ -47,6 +47,75 @@ class Exam(unittest.TestCase):
         write(self.path,self.p)
         syn.publish(self.root,self.path)
 
+    def test_tutor_handoff_across_packages(self):
+        self.p['teaching']='学生选出统计量后，追问为什么。'
+        self.p['chapters'][0]['practice_tip']='用例题.pdf 第 3 页检查分母。'
+        self.publish()
+        folder=self.root/'02_课件与教材/带学课件'
+        write(folder/'复习大纲.md','计算与解释')
+        write(folder/'例题.pdf',b'slides')
+        write(folder/'我的学习档案.md','PRIVATE-LEARNER')
+        for size in 'ABC':
+            out=create(self.root,package=size)
+            with zipfile.ZipFile(next(out.glob('*.zip'))) as z:
+                self.assertIsNone(z.testzip())
+                self.assertIn('START_HERE.md',z.read('AGENTS.md').decode())
+                self.assertIn('本课带学建议.md',z.read('START_HERE.md').decode())
+                advice=z.read('本课带学建议.md').decode()
+                self.assertIn(self.p['teaching'],advice)
+                self.assertIn(self.p['chapters'][0]['practice_tip'],advice)
+                self.assertIn('章节/01/教学资料.md',advice)
+                self.assertIn('本课带学建议.md',z.read('章节/01/教学资料.md').decode())
+                self.assertEqual('课件/复习大纲.md' in z.namelist(),size!='A')
+                for n in z.namelist(): self.assertNotIn(b'PRIVATE-LEARNER',z.read(n))
+        draft=read(syn.prepare(self.root,chapter='下一章')['draft'])
+        self.assertEqual(self.p['teaching'],draft['teaching'])
+        old=load_course(self.root)[2]['KS']['revision']
+        self.p['teaching']='先让学生画图。'
+        self.publish()
+        self.assertNotEqual(out,create(self.root,package='C'))
+        self.assertEqual(old,load_course(self.root)[2]['KS']['revision'])
+
+    def test_private_record_survives_new_edition(self):
+        self.publish()
+        c,_,cards,_,state=load_course(self.root)
+        private=self.root/'00_课程档案'
+        write(private/'我的学习档案.md','PRIVATE-LEARNER')
+        state['handoffs']={'统计':'PRIVATE-HANDOFF','另一章':'另一章待练'}
+        state['items']={k:dict(state='掌握',revision=x['revision'],note='PRIVATE-NOTE')
+                        for k,x in cards.items()}
+        write(private/'进度.json',state)
+        old=create(self.root)
+        self.cards[0]['points'].append('补上单位')
+        self.publish()
+        fresh=create(self.root)
+        self.assertNotEqual(old,fresh)
+        with zipfile.ZipFile(next(fresh.glob('*.zip'))) as z:
+            self.assertEqual(json.loads(z.read('学习进度.json')),state)
+            index={v['id']:v for v in json.loads(z.read('知识点索引.json'))}
+            self.assertNotEqual(index['KS']['revision'],state['items']['KS']['revision'])
+            self.assertEqual(index['KA']['revision'],state['items']['KA']['revision'])
+            for n in z.namelist(): self.assertNotIn(b'PRIVATE-LEARNER',z.read(n))
+        shared=create(self.root,no_progress=True)
+        with zipfile.ZipFile(next(shared.glob('*.zip'))) as z:
+            self.assertEqual(json.loads(z.read('学习进度.json')),dict(version=1,course=c['id'],items={}))
+            for n in z.namelist(): self.assertNotIn(b'PRIVATE-',z.read(n))
+        self.assertNotIn('PRIVATE-',next(shared.glob('*.html')).read_text('utf8'))
+        self.assertEqual(read(private/'进度.json'),state)
+        self.assertEqual((private/'我的学习档案.md').read_text('utf8'),'PRIVATE-LEARNER')
+        self.assertEqual(fresh,create(self.root))
+        with self.assertRaises(ValueError): create(self.root,no_progress=True,personal=True)
+
+    def test_legacy_tutor_has_no_invented_advice(self):
+        self.p.pop('teaching',None)
+        self.publish()
+        with zipfile.ZipFile(next(create(self.root).glob('*.zip'))) as z:
+            advice=z.read('本课带学建议.md').decode()
+            self.assertIn(self.p['overview'],advice)
+            self.assertIn(self.p['chapters'][0]['focus'],advice)
+        self.p['teaching']=['private']
+        with self.assertRaises(ValueError): self.publish()
+
     def test_question_diagram_does_not_show_solution(self):
         import sample as fixtures
         p=self.root/'plot.png'

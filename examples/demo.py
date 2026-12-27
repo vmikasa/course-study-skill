@@ -42,6 +42,11 @@ def demo(root):
     draft = Path(synthesis.prepare(root)["draft"])
     plan = course.read(draft)
     plan["overview"] = "用两节模拟课练习选择统计量、解释异常值和读图。所有课堂发言和题目均为虚构。"
+    plan["teaching"] = (
+        "老师用同一组降水量追问了两次。先让学生解释怎样选出典型的一天，再换一个读数，"
+        "看他会不会先检查排序位置。L01 00:04:20 要求写理由，L02 00:01:12 是变式的来处。"
+        "读图用的是另一周，别拿前面的读数给柱子标值。"
+    )
     plan["exam_info"] = (
         "本次小测范围与分值见下方模拟通知。\n\n"
         "课堂提醒（L01 00:04:20）　选出典型值后还要解释理由。\n\n"
@@ -49,7 +54,7 @@ def demo(root):
     )
     plan["chapters"][0].update(
         priority="先学", focus="均值、中位数与异常值", reason="两次课都用到了同一组观测值。",
-        practice_tip="先闭卷做 Q01，再用 Q02 检查自己能否解释一个极端值的影响。")
+        practice_tip="先做 Q01，再用 Q02 换数。若附《描述统计》，第 1 页对照五天读数，第 2 页看偶数个观测值取哪两项。")
 
     def task(i, level, title, kind, question, answer, points, basis, refs, minutes, **extra):
         return dict(id=f"K{i}", qid=f"Q{i:02}", title=title, level=level,
