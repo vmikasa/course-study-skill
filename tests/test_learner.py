@@ -91,6 +91,12 @@ class Learner(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'本机路径'):
                 create(self.root)
         write(self.folder/'我的学习档案.md','[原页](../课件/例题.pdf) 第 2 页')
+        with self.assertRaisesRegex(ValueError,'例题.pdf 缺文件'):
+            create(self.root)
+        write(self.root/'02_课件与教材/带学课件/例题.pdf',b'sample deck')
+        draft=Path(synthesis.prepare(self.root)['draft'])
+        write(draft,dict(read(draft),review_chapters=[]))
+        synthesis.publish(self.root,draft)
         self.state['handoffs']['统计']=r'先讲 \frac{x}{2}，再看 \sqrt{3}'
         write(self.folder/'进度.json',self.state)
         create(self.root)

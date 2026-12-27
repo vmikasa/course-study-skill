@@ -10,6 +10,7 @@ import warnings
 import zipfile
 import synthesis
 import exam
+import package_check
 import sprint
 from pathlib import Path
 from urllib.parse import quote
@@ -21,9 +22,9 @@ ASSETS=Path(__file__).resolve().parents[1]/'assets'
 GUIDE="""Codex 本地使用时，将 ZIP 解压到独立课程目录，以该目录打开新会话。可以直接说“带我复习这门课”。换包时保留旧目录，请导师核对课程后接续你的个人档案和完整进度。
 
 无法打开 ZIP 时，请先手动解压，提供 START_HERE.md、本课带学建议.md、考试信息.md、课程总览.md、已有的个人学习目录和本章教学资料、会话接力、大纲与相关课件。
-网页版一门课一个项目，一章一个会话。把导师给出的个人档案和最新小结保存在自己的项目里。可将下面一段作为项目指令。
+网页版可为这门课建一个项目，沿用当前会话跨章学习。对话过长、容易混淆或希望分开复习时，再带着最新小结换会话。可将下面一段作为项目指令。
 
-请按 START_HERE.md 和本课带学建议带我备考。先读个人学习目录里的档案、补充需求和最新进度。沿用已谈妥的安排，只问会改变计划的未知情况。开章先读相关大纲和课件原文，重要例题和图示回原页。让我独立练习，暂缓先征得同意。结束时更新本章小结，说明下次从哪一步继续。
+请按 START_HERE.md 和本课带学建议带我备考。先读个人学习目录里的约定、进度和相关记录，接着上次没解决的地方练。按需回查大纲与课件原页。普通练习及时讲评，成组测验等我交卷再讲。暂缓先征得同意。有实质进展就更新记录，换章或暂停时留下下一步。
 
 换会话请带上最新进度或交接摘要。静态课程包中的进度是导出时的快照。可从离线手册导出最新进度，也可将各章单独产生的进度增量依次导入手册。
 """
@@ -425,18 +426,38 @@ def check_portable(name, text):
         raise ValueError(f'{name} 第 {line} 行疑似本机路径，请在交付副本中改用包内相对位置或资料名和页码')
 
 
-def learner_notes(folder):
+def learner_notes(folder, reviewed=False):
+    """Only an explicitly selected, curated learner folder can supply extra files."""
     notes={}
-    for name in ('我的学习档案.md','我的补充需求.md'):
-        p=inside(folder,name)
-        if p.is_file():
+    paths=(folder/'我的学习档案.md',folder/'我的补充需求.md')
+    if reviewed:
+        if (folder/'START_HERE.md').exists() or (folder/'course.json').exists():
+            raise ValueError('请指定整理好的个人学习目录，不能把整包或课程档案作为附件')
+        paths=sorted(folder.rglob('*'))
+    for p in paths:
+        rel=p.relative_to(folder)
+        if not p.is_file() or any(v.startswith(('.','~$')) for v in rel.parts):
+            continue
+        if rel.as_posix()=='进度.json': continue
+        if p.name.lower() in ('agents.md','agents.override.md','course.json','用户的补充.md'):
+            warnings.warn(f'{rel} 请提取仍有效的学习约定，未直接打包')
+            continue
+        if p.resolve()!=folder.resolve()/rel:
+            raise ValueError(f'个人学习目录不支持文件链接 {rel}')
+        ext=p.suffix.lower()
+        key='个人学习/'+rel.as_posix()
+        if ext in ('.md','.txt','.json','.csv','.tsv'):
             text=p.read_text('utf-8-sig')
-            check_portable(name,text)
-            if text.strip(): notes['个人学习/'+name]=text
+            check_portable(key,text)
+            if text.strip(): notes[key]=text
+        elif ext in ('.png','.jpg','.jpeg','.webp','.pdf'):
+            notes[key]=p
+        else:
+            warnings.warn(f'{rel} 未自动迁移，请核对是否需要转换或保留其内容')
     return notes
 
 
-def create(root,depth=None,package=None,formats='zip,html',progress=None,personal=False,prompt=None,extras=(),no_courseware=False,no_progress=False,learner_dir=None):
+def create(root,depth=None,package=None,formats='zip,html',progress=None,personal=False,prompt=None,extras=(),no_courseware=False,no_progress=False,learner_dir=None,same_learner=False):
     root=root.resolve()
     if no_progress and (personal or progress or prompt or learner_dir):
         raise ValueError('空白分享版不接受个人目录、进度、私人提示词或个性化排序')
@@ -465,7 +486,11 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
     decks=courseware_files(root,c) if 'zip' in targets and package!='A' and not no_courseware else {}
     roadmap=c.get('_map')
     formal=bool(roadmap and roadmap.get('exam'))
-    notes=learner_notes(folder) if 'zip' in targets and not no_progress else {}
+    reviewed=learner_dir is not None and folder.resolve()!=(root/'00_课程档案').resolve()
+    notes=learner_notes(folder,reviewed) if 'zip' in targets and not no_progress else {}
+    if progress and not same_learner and progress.resolve()!=(folder/'进度.json').resolve():
+        if notes or prompt or (folder/'进度.json').exists():
+            raise ValueError('进度与个人记录来自不同来源。优先用 --learner-dir 整组接续，核对同一学习者后才可加 --same-learner')
     if learner_dir and not progress and not notes:
         raise ValueError('指定目录没有学习档案、补充需求或进度，请核对个人学习目录')
     if prompt and 'zip' in targets:
@@ -492,7 +517,8 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
         *x.get('points',[]),*(x.get('variant') or {}).values()
     ))) if 'html' in targets else {}
     version=sha(json.dumps([title,roadmap,items,state,depth,package,docs,c['outline'],c['notices'],c['limitations'],personal,sorted(targets),
-          edition,notes,[(str(f),digest(inside(root,f))) for f in extras],
+          edition,{k:digest(v) if isinstance(v,Path) else v for k,v in notes.items()},
+          [(str(f),digest(inside(root,f))) for f in extras],
           [(name,digest(p)) for name,p in decks.items()],
           math,
           digest(sprint.__file__),digest(ASSETS/'sprint.js'),digest(exam.__file__),digest(synthesis.__file__),digest(ASSETS/'review.html'),digest(ASSETS/'start.md'),digest(ASSETS/'tutor-entry.md'),digest(__file__)],sort_keys=True,ensure_ascii=False).encode())[:12]
@@ -562,8 +588,12 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
         else:
             notes['个人学习/进度.json']=snapshot
             files.update(notes)
-            intro='个人版。先接续已有记录。'+'\n\n'+'\n'.join(
-                f'- [{Path(name).name}]({name})' for name in notes)
+            links=[]
+            for name,record in notes.items():
+                if isinstance(record,Path): continue
+                label=name.replace('[',r'\[').replace(']',r'\]')
+                links.append(f'- [{label}]({quote(name)})')
+            intro='个人版。先接续已有记录。\n\n'+'\n'.join(links)
         files['START_HERE.md']=files['START_HERE.md'].replace('## 第一次带学和续学',intro+'\n\n## 第一次带学和续学')
         chapter_files(files,c,docs,cards,package)
         if decks:
@@ -608,7 +638,7 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
                 else:
                     z.writestr(info,value)
         with zipfile.ZipFile(buf) as z:
-            if z.testzip(): raise ValueError('ZIP 校验失败')
+            package_check.check(z)
         put(prefix+'_AI学习包.zip',buf.getvalue())
         put('如何开始学习.txt',edition+' · '+('空白进度' if no_progress else '随包记录以 START_HERE.md 所列为准')+'\n\n'+GUIDE)
     for rel,value in deliver.items():
@@ -625,7 +655,8 @@ if __name__=='__main__':
     for k in ['depth','package']: cli.add_argument('--'+k,choices=list('ABC'))
     cli.add_argument('--formats',default='zip,html')
     cli.add_argument('--progress',type=Path)
-    cli.add_argument('--learner-dir',type=Path,help='使用已核对的个人学习目录，替代制作目录中的个人记录')
+    cli.add_argument('--learner-dir',type=Path,help='采用已核对的个人学习目录，含自定义记录和相关附件')
+    cli.add_argument('--same-learner',action='store_true',help='已核实另行指定的进度与档案属于同一位学生')
     cli.add_argument('--share','--no-progress',dest='no_progress',action='store_true',help='分享版，不附个人记录和私人提示词')
     cli.add_argument('--personal',action='store_true',help='同级弱项优先。个人版默认已带档案，无需此参数')
     cli.add_argument('--no-courseware',action='store_true',help='不附带学课件目录中的整套课件和检索稿')
