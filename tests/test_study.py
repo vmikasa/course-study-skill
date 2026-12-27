@@ -7,6 +7,7 @@ from unittest.mock import patch
 import wave
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 from sample import sample
 from delivery import issue
 from course import read,write,init,archive,PROFILE,LESSONS,digest
@@ -38,6 +39,51 @@ class Workspace(unittest.TestCase):
             self.assertIn('白鹭 17',z.read('章节/01/教学资料.md').decode())
             self.assertTrue(any(k.startswith('图片/') for k in z.namelist()))
         with self.assertRaises(ValueError): create(self.root,package='C',extras=['../outside.pdf'])
+
+    def test_courseware_delivery(self):
+        sample(self.root)
+        folder=self.root/'02_课件与教材/带学课件'
+        deck=folder/'第二讲 (补充) #1.PDF'
+        index=deck.with_suffix('.检索.md')
+        write(deck,b'slide-deck')
+        write(index,'## 第 2 页\n蓝框中的观测值')
+        write(folder/'动画.pptx',b'steps')
+        for p in [folder.parent/'教材.pdf',folder/'~$动画.pptx',folder/'私记.md',
+                  folder/'原片.mp4',folder/'草稿/旧版.pdf',folder/'.旧版.pdf']:
+            write(p,b'PRIVATE-CANARY')
+        out=create(self.root)
+        self.assertEqual(out,create(self.root))
+        self.assertNotIn('蓝框中的观测值',next(out.glob('*.html')).read_text('utf8'))
+        for path in [out,create(self.root,package='C',extras=[deck])]:
+            with zipfile.ZipFile(next(path.glob('*.zip'))) as z:
+                self.assertIsNone(z.testzip())
+                self.assertEqual(z.read('课件/'+deck.name),deck.read_bytes())
+                self.assertEqual(z.read('课件/'+index.name),index.read_bytes())
+                self.assertEqual(z.read('课件/动画.pptx'),b'steps')
+                self.assertIn(quote('课件/'+deck.name),z.read('课程总览.md').decode())
+                self.assertNotIn('附录/'+deck.name,z.namelist())
+                for name in z.namelist(): self.assertNotIn(b'PRIVATE-CANARY',z.read(name))
+        for path in [create(self.root,package='A'),create(self.root,no_courseware=True)]:
+            with zipfile.ZipFile(next(path.glob('*.zip'))) as z:
+                self.assertFalse(any(n.startswith('课件/') for n in z.namelist()))
+                self.assertTrue(any(n.startswith('图片/') for n in z.namelist()))
+        write(deck,b'revised')
+        revised=create(self.root)
+        self.assertNotEqual(out,revised)
+        write(index,'订正')
+        self.assertNotEqual(revised,create(self.root))
+
+    def test_courseware_gaps(self):
+        sample(self.root)
+        src=self.root.parent/'外部资料.pdf'
+        write(src,b'NOT-FOR-EXPORT')
+        archive(self.root,src,'reference')
+        with self.assertWarnsRegex(UserWarning,'带学课件目录为空'):
+            out=create(self.root)
+        with zipfile.ZipFile(next(out.glob('*.zip'))) as z:
+            self.assertFalse(any(n.startswith('课件/') for n in z.namelist()))
+        write(self.root/'02_课件与教材/带学课件/未完成.检索.md','文字')
+        with self.assertRaisesRegex(ValueError,'检索稿缺少同名课件'): create(self.root)
 
     def test_readable_slide_text(self):
         sample(self.root)

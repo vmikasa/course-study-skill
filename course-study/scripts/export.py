@@ -5,12 +5,14 @@ import hashlib
 import io
 import json
 import re
+import shutil
 import warnings
 import zipfile
 import synthesis
 import exam
 import sprint
 from pathlib import Path
+from urllib.parse import quote
 from evidence import verified_note, check_correction
 from course import PROFILE, LESSONS, OUT, read, write, ident, inside, digest
 from items import GRADES, ORDER, PRACTICE, classify, major, merge_items, revision, nonblank
@@ -18,7 +20,7 @@ from items import GRADES, ORDER, PRACTICE, classify, major, merge_items, revisio
 ASSETS=Path(__file__).resolve().parents[1]/'assets'
 GUIDE="""请打开课程包，按根目录 START_HERE.md 带我学。先读考试信息.md 和课程总览.md，说出课名、已知的考试要求和待核之处。只有通知时直接说明，别虚构章节或问题。
 
-无法打开 ZIP 时，请先手动解压，提供 START_HERE.md、考试信息.md、课程总览.md、当前章教学资料、会话接力和关键原图。
+无法打开 ZIP 时，请先手动解压，提供 START_HERE.md、考试信息.md、课程总览.md、当前章教学资料、会话接力和关键原图。有随包课件时，可单独提供本章 PDF 和检索稿。
 同一门课可在一个项目保留一份课程包，每章新开一段对话。项目说明可复制下面一段。
 
 请按 START_HERE.md 带我学，先看考试信息、课程总览、指定章的教学资料和最新接力。目标是我能独立在卷面答对。按基础和时间决定先示范还是先给题。卡住就找出我从哪一步开始想岔，讲清后让我独立重试。暂缓计划内内容先说明影响并征得同意。结束时按会话接力表留下实际能做的部分、还欠哪一步和进度增量。
@@ -343,7 +345,29 @@ def chapter_files(files,c,docs,cards,package):
     files['课程总览.md']='\n\n'.join(overview)
 
 
-def create(root,depth=None,package=None,formats='zip,html',progress=None,personal=False,prompt=None,extras=()):
+def courseware_files(root,c):
+    """Only the agent's reviewed handoff directory, never the mixed source folder."""
+    folder=root/'02_课件与教材'/'带学课件'
+    if folder.resolve()!=folder:
+        raise ValueError('带学课件目录不能使用链接')
+    decks={'.pdf','.ppt','.pptx'}
+    files={}
+    if folder.is_dir():
+        for p in sorted(folder.iterdir()):
+            if p.name.startswith(('.','~$')) or not p.is_file(): continue
+            if p.suffix.lower() not in decks and not p.name.endswith('.检索.md'): continue
+            if p.is_symlink(): raise ValueError('带学课件不能使用文件链接')
+            files['课件/'+p.name]=p
+    stems={p.stem for p in files.values() if p.suffix.lower() in decks}
+    for p in files.values():
+        if p.name.endswith('.检索.md') and p.name.removesuffix('.检索.md') not in stems:
+            raise ValueError(f'检索稿缺少同名课件 {p.name}')
+    if not files and any(Path(i['path']).suffix.lower() in decks for i in c.get('inventory',[])):
+        warnings.warn('档案有 PDF 或演示文稿，带学课件目录为空。请核对是否漏放整套课件。')
+    return files
+
+
+def create(root,depth=None,package=None,formats='zip,html',progress=None,personal=False,prompt=None,extras=(),no_courseware=False):
     root=root.resolve()
     if progress and not progress.exists(): raise FileNotFoundError(progress)
     c,docs,cards,images,state=load_course(root,progress)
@@ -359,6 +383,7 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
     if not targets or not targets<={'md','zip','html'} or depth not in ['A','B','C'] or package not in ['A','B','C']:
         raise ValueError('检查导出配置')
     title=c['name']
+    decks=courseware_files(root,c) if 'zip' in targets and package!='A' and not no_courseware else {}
     roadmap=c.get('_map')
     formal=bool(roadmap and roadmap.get('exam'))
     prefix=safe(title)+('_个性化' if personal else '')
@@ -366,6 +391,7 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
     suffix='_SAB考前答题手册' if formal else '_SAB综合复习'
     version=sha(json.dumps([title,roadmap,items,state,depth,package,docs,c['outline'],c['notices'],c['limitations'],personal,sorted(targets),
           digest(prompt) if prompt else None,[(str(f),digest(inside(root,f))) for f in extras],
+          [(name,digest(p)) for name,p in decks.items()],
           digest(sprint.__file__),digest(ASSETS/'sprint.js'),digest(exam.__file__),digest(synthesis.__file__),digest(ASSETS/'review.html'),digest(ASSETS/'start.md'),digest(__file__)],sort_keys=True,ensure_ascii=False).encode())[:12]
     out=inside(root,Path(OUT)/('版本-'+version))
     deliver={}
@@ -437,6 +463,15 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
             if main: files['练习/闭卷抽查.md']=exam.recall(main)
         if prompt: files['导师偏好.md']=prompt.read_text('utf-8-sig')
         chapter_files(files,c,docs,cards,package)
+        if decks:
+            links=[]
+            for name,p in decks.items():
+                label=p.name.replace('[',r'\[').replace(']',r'\]')
+                links.append(f'- [{label}]({quote(name)})')
+            files['课程总览.md']+='\n\n## 随包课件\n\n'+'\n'.join(links)
+            files.update(decks)
+        else:
+            files['课程总览.md']+='\n\n本包未附课件目录。如需核对原页，请查看另附资料或向用户索取相关页。'
         files['证据/依据.md']='\n\n'.join(describe(x,'A') for x in items)
         exercises=[x for x in items if major(x)]
         if exercises:
@@ -456,12 +491,18 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
             if src.suffix.lower() not in ['.srt','.pdf','.ppt','.pptx','.vtt']: raise ValueError('附加文件类型不允许')
             dest='附录/'+src.name
             if dest in files: raise ValueError('附录重名')
-            files[dest]=src.read_bytes()
+            if src not in decks.values(): files[dest]=src
         buf=io.BytesIO()
         with zipfile.ZipFile(buf,'w',compression=zipfile.ZIP_DEFLATED) as z:
             for name,value in files.items():
                 info=zipfile.ZipInfo(name)
-                z.writestr(info,value,compress_type=zipfile.ZIP_DEFLATED)
+                info.compress_type=zipfile.ZIP_DEFLATED
+                if isinstance(value,Path):
+                    info.file_size=value.stat().st_size
+                    with value.open('rb') as src,z.open(info,'w') as dest:
+                        shutil.copyfileobj(src,dest)
+                else:
+                    z.writestr(info,value)
         with zipfile.ZipFile(buf) as z:
             if z.testzip(): raise ValueError('ZIP 校验失败')
         put(prefix+'_AI学习包.zip',buf.getvalue())
@@ -481,6 +522,7 @@ if __name__=='__main__':
     cli.add_argument('--formats',default='zip,html')
     cli.add_argument('--progress',type=Path)
     cli.add_argument('--personal',action='store_true')
+    cli.add_argument('--no-courseware',action='store_true',help='不附带学课件目录中的整套课件和检索稿')
     cli.add_argument('--prompt',type=Path)
     cli.add_argument('--extra',dest='extras',type=Path,action='append',default=[])
     print(create(**vars(cli.parse_args())))
