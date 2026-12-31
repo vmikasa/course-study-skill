@@ -5,7 +5,7 @@ from sprint import estimate
 
 MODE = 'chapter-v1'
 LEGACY = ('exam-v1', 'exam-v2')
-LEGEND = 'S 很可能考，先练到能独立作答。A+ 较可能考，优先补练。A 有一定可能，B 通常不考。分级为相对预判，不保证命题。'
+LEGEND = 'S 很可能考，A+ 较可能考，A 有一定可能，B 通常不考。分级预测同类考法和答题深度，不保证命题。练习顺序可按时间和基础调整。'
 
 
 def legacy_notes(plan):
