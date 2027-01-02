@@ -118,7 +118,7 @@ class StudyItems(unittest.TestCase):
         c=read(self.root/PROFILE)
         c['notices']=['考试可带直尺']
         write(self.root/PROFILE,c)
-        out=create(self.root)
+        out=create(self.root,formats='zip,html')
         self.assertEqual(database(out)['cards'],[])
         self.assertIn('考试可带直尺',ziptext(out,'课程总览.md'))
         self.assertIn('考试可带直尺',ziptext(out,'复习/SAB综合背诵.md'))
@@ -137,7 +137,7 @@ class StudyItems(unittest.TestCase):
             dict(id='S',kind='范围线索',title='推导',basis='仅限了解'),
             dict(id='P',title='未知',question='这个条件适用吗？',level='A'),
             dict(id='M',kind='资料',title='资料',content='仅有原图注释')]))
-        out=create(self.root)
+        out=create(self.root,formats='zip,html')
         self.assertEqual(len(database(out)['cards']),4)
         self.assertNotIn('这个条件',ziptext(out,'练习/题库.md'))
         self.assertIn('这个条件',ziptext(out,'复习/SAB综合背诵.md').split('## 附录')[1])

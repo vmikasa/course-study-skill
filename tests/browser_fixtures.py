@@ -24,7 +24,7 @@ def build(base):
     cfg=read(notices/PROFILE)
     cfg['notices']=['考试可带直尺']
     write(notices/PROFILE,cfg)
-    return original,base/'shots',partial,create(notices)
+    return original,base/'shots',partial,create(notices,formats='zip,html')
 
 
 if __name__=='__main__':

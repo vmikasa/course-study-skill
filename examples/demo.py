@@ -1,4 +1,4 @@
-"""Build a fictional, ready-to-use exam handout. No models or network required."""
+"""Build a fictional tutor package or an optional exam handout. No models or network required."""
 import sys
 from pathlib import Path
 
@@ -12,13 +12,13 @@ import synthesis
 from sample import png  # Reuse the five-column illustration from the synthetic tests.
 
 
-def demo(root):
+def demo(root, handbook=False):
     root = root.resolve()
     root.mkdir(parents=True, exist_ok=False)
     chapter = "第一章　描述统计"
     course.init(root, "湖畔观测站 · 统计学入门")
     profile = course.read(root / course.PROFILE)
-    profile["outline"] = "两节虚构课堂，演示从原话到复习题的完整资料结构。"
+    profile["outline"] = "两节虚构课堂，演示如何从原话判断考试要求。"
     profile["notices"] = ["模拟通知（6 月 8 日）　本次小测考第一章，计算 10 分，简答 5 分。"]
     profile["profile"]["exam_context"] = "同学记得还要画图，未经确认。"
     course.write(root / course.PROFILE, profile)
@@ -55,6 +55,20 @@ def demo(root):
     plan["chapters"][0].update(
         priority="先学", focus="均值、中位数与异常值", reason="两次课都用到了同一组观测值。",
         practice_tip="先做 Q01，再用 Q02 换数。若附《描述统计》，第 1 页对照五天读数，第 2 页看偶数个观测值取哪两项。")
+
+    if not handbook:
+        course.write(root / "02_课件与教材/随包原件/第二课/另一周的观测.png", png())
+        plan["chapters"][0].pop("practice_tip")
+        plan["topics"] = [
+            dict(id="T1", title="选择典型值", level="S", sources=["L01", "L02"], chapters=[chapter],
+                 summary="L01 00:04:20 要求解释选择，L02 00:01:12 换数再问。预计要会算并解释，不确定会换成哪组数据。"),
+            dict(id="T2", title="偶数个观测值", level="A+", sources=["L01"], chapters=[chapter],
+                 summary="L01 00:06:30 特别补充了偶数情形，据此推测可能换数据考查。"),
+            dict(id="T3", title="读图", level="A", sources=["L02"], chapters=[chapter],
+                 summary="L02 00:08:40 见第二课原图。能比较柱高，缺少刻度，不能读出具体毫米数。")]
+        course.write(draft, plan)
+        synthesis.publish(root, draft)
+        return export.create(root,no_progress=True)
 
     def task(i, level, title, kind, question, answer, points, basis, refs, minutes, **extra):
         return dict(id=f"K{i}", qid=f"Q{i:02}", title=title, level=level,
@@ -99,10 +113,10 @@ def demo(root):
     course.write(draft, plan)
     synthesis.publish(root, draft)
     evidence.reconcile(root, "K4", "仅图", "虚构示例，无原始音频。", "按共同基线比较，未标数值。")
-    return export.create(root,no_progress=True)
+    return export.create(root,no_progress=True,formats="html")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("python examples/demo.py <新目录>")
-    print(demo(Path(sys.argv[1])))
+    if len(sys.argv) != 2 and not (len(sys.argv) == 3 and sys.argv[2] == "--handbook"):
+        raise SystemExit("python examples/demo.py <新目录> [--handbook]")
+    print(demo(Path(sys.argv[1]), handbook="--handbook" in sys.argv))

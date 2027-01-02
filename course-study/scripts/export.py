@@ -21,10 +21,9 @@ from items import GRADES, ORDER, PRACTICE, classify, major, merge_items, revisio
 ASSETS=Path(__file__).resolve().parents[1]/'assets'
 GUIDE="""Codex 本地使用时，将 ZIP 解压到独立课程目录，以该目录打开新会话。可以直接说“带我复习这门课”。换包时保留旧目录，请导师核对课程后接续你的个人档案和完整进度。
 
-无法打开 ZIP 时，请先手动解压，提供 START_HERE.md、本课带学建议.md、考试信息.md、课程总览.md、已有的个人学习目录和本章教学资料、会话接力、大纲与相关课件。
-网页版可为这门课建一个项目，沿用当前会话跨章学习。对话过长、容易混淆或希望分开复习时，再带着最新小结换会话。可将下面一段作为项目指令。
+网页端可在一个课程项目里使用。不能读取 ZIP 时，解压后先提供 START_HERE.md、课程资料.md、考试信息.md、个人记录和相关原件，再按需补充其余材料。可用下面这段项目指令。
 
-请按 START_HERE.md 和本课带学建议带我备考。先读个人学习目录里的约定、进度和相关记录，接着上次没解决的地方练。按需回查大纲与课件原页。普通练习及时讲评，成组测验等我交卷再讲。复习沿用我选定的范围，扩展或暂缓先征得同意。有实质进展就更新记录，换章或暂停时留下下一步。
+请按 START_HERE.md 担任我的备考导师。首次备考先从全课资料独立判断考法和深度，再对照包内分析，结合我的目标与时间商量复习安排。续学接着最新进度。实际讲练、查证和节奏由你根据我的表现调整。
 
 换会话请带上最新进度或交接摘要。静态课程包中的进度是导出时的快照。可从离线手册导出最新进度，也可将各章单独产生的进度增量依次导入手册。
 """
@@ -261,7 +260,7 @@ def exam_brief(c):
     return '\n\n'.join(lines)+'\n'
 
 
-def chapter_files(files,c,docs,cards,package):
+def chapter_files(files,c,docs,cards,package,manual):
     roadmap=c.get('_map')
     topics=roadmap['topics'] if roadmap else []
     formal=bool(roadmap and roadmap.get('exam'))
@@ -276,7 +275,7 @@ def chapter_files(files,c,docs,cards,package):
         sections=[dict(title=n) for n in names]
     paths={sec['title']:f'章节/{i:02d}/教学资料.md' for i,sec in enumerate(sections,1)}
     files['考试信息.md']=exam_brief(c)
-    advice=[f"# {c['name']} · 本课带学建议"]
+    advice=[f"# {c['name']} · 本课带学建议",'制作时的观察和建议，供独立备课后对照。以学生实际确认的约定为准。']
     if roadmap and roadmap.get('teaching'):
         advice.append(roadmap['teaching'])
     else:
@@ -290,10 +289,10 @@ def chapter_files(files,c,docs,cards,package):
             advice.append(f"## [{name}]({paths[name]})\n\n{tip}")
     files['本课带学建议.md']='\n\n'.join(advice)
     overview=[f"# {c['name']}",'[考试信息与通知](考试信息.md)','[本课带学建议](本课带学建议.md)',c['outline']]
-    if formal:
+    if formal and manual:
         overview.append(exam.guide([x for x in cards.values() if major(x)]))
     if roadmap:
-        overview.extend(['## 建议学习顺序',roadmap['overview']])
+        overview.extend(['## 全课分析与依据（供复核）',roadmap['overview']])
     if c['limitations']: overview+=['## 资料边界',*c['limitations']]
     overview+=['## 考试通知',*(c['notices'] or ['未提供独立通知']),'## 章节']
     lectures={}
@@ -328,7 +327,7 @@ def chapter_files(files,c,docs,cards,package):
         name=sec['title']
         ref=paths[name]
         body=['# '+name,'[全课考试信息](../../考试信息.md) · [本课带学建议](../../本课带学建议.md)']
-        if formal:
+        if formal and manual:
             scoped=[v for v in cards.values() if major(v) and name in v['chapters']]
             files[ref.replace('教学资料.md','会话接力.md')]=sprint.handoff(c['id'],name,scoped)
             body.append('[本章用时与进度交接](会话接力.md)')
@@ -357,7 +356,7 @@ def chapter_files(files,c,docs,cards,package):
                         body.append('来源课次\n\n'+'\n\n'.join(lectures[lid] for lid in origins))
                     continue
                 body.append('## '+label)
-                if topic.get('summary'):
+                if topic.get('summary') and not any(v.get('content')==topic['summary'] for v in local):
                     body.append(topic['summary'])
                 if topic.get('decision'):
                     body.append('综合判断　'+topic['decision'])
@@ -421,6 +420,44 @@ def courseware_files(root,c):
     return files
 
 
+def original_files(root):
+    """Only deliberately selected originals. Preserve context and relative links."""
+    folder=root/'02_课件与教材'/'随包原件'
+    allowed={'.md','.txt','.pdf','.ppt','.pptx','.png','.jpg','.jpeg','.webp','.srt','.vtt','.csv'}
+    files={}
+    def collect(path):
+        if path.is_symlink() or path.resolve()!=path:
+            raise ValueError('随包原件不能使用链接 '+path.name)
+        if path.is_dir():
+            for child in sorted(path.iterdir()):
+                if not child.name.startswith(('.','~$')):
+                    collect(child)
+        elif path.is_file():
+            if path.suffix.lower() not in allowed or path.name.lower() in ('agents.md','agents.override.md'):
+                raise ValueError('请核对随包原件类型或移出目录 '+path.name)
+            name='原件/'+path.relative_to(folder).as_posix()
+            if path.suffix.lower() in ('.md','.txt','.srt','.vtt','.csv'):
+                check_portable(name,path.read_text('utf-8-sig'))
+            files[name]=path
+    if folder.exists() and not folder.is_dir(): raise ValueError('随包原件应为目录')
+    collect(folder)
+    return files
+
+
+def source_index(files):
+    lines=['# 课程资料','先从[考试信息](考试信息.md)核对通知和出处。留意摘要、随课标记与原话的区别。']
+    for prefix in ('课堂原话','课件','原件','附录','课次资料'):
+        names=sorted((k for k in files if k.startswith(prefix+'/')), key=lambda k:(k!='原件/索引.md',k))
+        if not names: continue
+        lines.append('## '+prefix)
+        for name in names:
+            label=name.split('/',1)[1].replace('[',r'\[').replace(']',r'\]')
+            lines.append(f'- [{label}]({quote(name)})')
+    if not any(k.startswith('课堂原话/') for k in files):
+        lines.append('未附课堂全文。可查课程总览和章节资料，说明判断局限。')
+    return '\n'.join(lines)+'\n'
+
+
 def check_portable(name, text):
     """Catch common local paths in the handoff. Never rewrite the learner's words."""
     # A one-letter quantity followed by a TeX command and a ratio can resemble a drive.
@@ -462,7 +499,7 @@ def learner_notes(folder, reviewed=False):
     return notes
 
 
-def create(root,depth=None,package=None,formats='zip,html',progress=None,personal=False,prompt=None,extras=(),no_courseware=False,no_progress=False,learner_dir=None,same_learner=False):
+def create(root,depth=None,package=None,formats='zip',progress=None,personal=False,prompt=None,extras=(),no_courseware=False,no_progress=False,learner_dir=None,same_learner=False):
     root=root.resolve()
     if no_progress and (personal or progress or prompt or learner_dir):
         raise ValueError('空白分享版不接受个人目录、进度、私人提示词或个性化排序')
@@ -488,6 +525,8 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
     if not targets or not targets<={'md','zip','html'} or depth not in ['A','B','C'] or package not in ['A','B','C']:
         raise ValueError('检查导出配置')
     title=c['name']
+    manual=bool(targets & {'md','html'})
+    originals=original_files(root) if 'zip' in targets and package!='A' else {}
     decks=courseware_files(root,c) if 'zip' in targets and package!='A' and not no_courseware else {}
     roadmap=c.get('_map')
     formal=bool(roadmap and roadmap.get('exam'))
@@ -508,7 +547,7 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
     items=ranked(cards,state,personal)
     suffix='_SAB考前答题手册' if formal else '_SAB综合复习'
     main=[x for x in items if major(x)]
-    if formal:
+    if formal and manual:
         for card in main:
             card['sprint']=sprint.estimate(card)
     appendix=[x for x in items if not major(x)]
@@ -524,45 +563,46 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
     version=sha(json.dumps([title,roadmap,items,state,depth,package,docs,c['outline'],c['notices'],c['limitations'],personal,sorted(targets),
           edition,{k:digest(v) if isinstance(v,Path) else v for k,v in notes.items()},
           [(str(f),digest(inside(root,f))) for f in extras],
-          [(name,digest(p)) for name,p in decks.items()],
+          [(name,digest(p)) for name,p in {**decks,**originals}.items()],
           math,
           digest(sprint.__file__),digest(ASSETS/'sprint.js'),digest(exam.__file__),digest(synthesis.__file__),digest(ASSETS/'review.html'),digest(ASSETS/'start.md'),digest(ASSETS/'tutor-entry.md'),digest(__file__)],sort_keys=True,ensure_ascii=False).encode())[:12]
     out=inside(root,Path(OUT)/('版本-'+version))
     deliver={}
     def put(name,data):
         deliver[name]=data.encode('utf-8') if isinstance(data,str) else data
-    base='# '+title+(' · 个性化复习' if personal else ' · SAB 综合复习')+'\n\n'
-    if formal:
-        base='# '+title+' · '+('个性化' if personal else '')+'考前答题手册\n\n'+exam.guide([x for x in items if major(x)])+'\n\n'
-        if roadmap.get('exam_info') or c['notices']:
-            base+='## 本次考试须知\n\n'+'\n\n'.join(filter(None,[roadmap.get('exam_info'),*c['notices']]))+'\n\n'
-    elif cards:
-        base+='课次资料或旧版预览。分级尚未按考到的可能性逐项复核。\n\n'
-    if c['limitations']: base+='资料边界　'+'；'.join(c['limitations'])+'\n\n'
-    if roadmap:
-        base+='## 课程复习顺序\n\n'+roadmap['overview']+'\n\n'
-        for section in roadmap['chapters']:
-            base+=chapter_heading(section)+'\n\n'
-    if formal and not main:
-        base+='可用材料与范围依据见学习包。当前没有已核准的练习。\n\n'
-    sab=base+('## S / A+ / A / B 复习正文\n\n' if main else '当前只有材料或其他范围，暂无可直接背诵的 SAB 练习。\n\n')
-    topics={t['id']:t for t in roadmap['topics']} if roadmap else {}
-    def review(x):
-        t=topics.get(x.get('topic'),{})
-        return describe(dict(x,decision=t.get('decision')),depth,quick=formal and depth=='A')
-    if formal:
-        for level,label in zip(GRADES,('先练 · 很可能考','优先补练 · 较可能考','再补 · 有一定可能','备选 · 通常不考')):
-            group=[x for x in main if x['level']==level]
-            if group:
-                sab+='\n## '+level+'　'+label+'\n\n'+'\n'.join(review(x) for x in group)
-        if main:
-            sab+='\n## 闭卷抽查\n\n'+exam.recall(main)+'\n'
-    else:
-        sab+='\n'.join(review(x) for x in main)
-    if appendix or (extras_text and not formal):
-        sab+='\n\n## 附录 · 其他范围、通知与待核事项\n\n'
-        if not formal: sab+=''.join('### '+z['title']+'\n\n'+z['text']+'\n\n' for z in extras_text)
-        sab+='\n'.join(review(x) for x in appendix)
+    if 'md' in targets or (manual and 'zip' in targets):
+        base='# '+title+(' · 个性化复习' if personal else ' · SAB 综合复习')+'\n\n'
+        if formal:
+            base='# '+title+' · '+('个性化' if personal else '')+'考前答题手册\n\n'+exam.guide([x for x in items if major(x)])+'\n\n'
+            if roadmap.get('exam_info') or c['notices']:
+                base+='## 本次考试须知\n\n'+'\n\n'.join(filter(None,[roadmap.get('exam_info'),*c['notices']]))+'\n\n'
+        elif cards:
+            base+='课次资料或旧版预览。分级尚未按考到的可能性逐项复核。\n\n'
+        if c['limitations']: base+='资料边界　'+'；'.join(c['limitations'])+'\n\n'
+        if roadmap:
+            base+='## 课程复习顺序\n\n'+roadmap['overview']+'\n\n'
+            for section in roadmap['chapters']:
+                base+=chapter_heading(section)+'\n\n'
+        if formal and not main:
+            base+='可用材料与范围依据见学习包。当前没有已核准的练习。\n\n'
+        sab=base+('## S / A+ / A / B 复习正文\n\n' if main else '当前只有材料或其他范围，暂无可直接背诵的 SAB 练习。\n\n')
+        topics={t['id']:t for t in roadmap['topics']} if roadmap else {}
+        def review(x):
+            t=topics.get(x.get('topic'),{})
+            return describe(dict(x,decision=t.get('decision')),depth,quick=formal and depth=='A')
+        if formal:
+            for level,label in zip(GRADES,('先练 · 很可能考','优先补练 · 较可能考','再补 · 有一定可能','备选 · 通常不考')):
+                group=[x for x in main if x['level']==level]
+                if group:
+                    sab+='\n## '+level+'　'+label+'\n\n'+'\n'.join(review(x) for x in group)
+            if main:
+                sab+='\n## 闭卷抽查\n\n'+exam.recall(main)+'\n'
+        else:
+            sab+='\n'.join(review(x) for x in main)
+        if appendix or (extras_text and not formal):
+            sab+='\n\n## 附录 · 其他范围、通知与待核事项\n\n'
+            if not formal: sab+=''.join('### '+z['title']+'\n\n'+z['text']+'\n\n' for z in extras_text)
+            sab+='\n'.join(review(x) for x in appendix)
     selected={im['ref'] for x in visible for im in x['images']}
     if 'md' in targets:
         put(prefix+suffix+'.md',sab.replace('](../图片/','](图片/'))
@@ -583,11 +623,11 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
         raw=json.dumps(data,ensure_ascii=False,separators=(',',':')).replace('<','\\u003c')
         put(prefix+suffix+'.html',(ASSETS/'review.html').read_text('utf8').replace('@@SPRINT@@',(ASSETS/'sprint.js').read_text('utf8')).replace('@@COURSE@@',raw))
     if 'zip' in targets:
-        files={'START_HERE.md':(ASSETS/'start.md').read_text('utf8'),'复习/SAB综合背诵.md':sab}
-        files['AGENTS.md']=(ASSETS/'tutor-entry.md').read_text('utf8')
-        if formal:
-            files['复习/SAB考前答题手册.md']=files.pop('复习/SAB综合背诵.md')
-            if main: files['练习/闭卷抽查.md']=exam.recall(main)
+        files={'START_HERE.md':(ASSETS/'start.md').read_text('utf8'),
+               'AGENTS.md':(ASSETS/'tutor-entry.md').read_text('utf8'),**originals}
+        if manual:
+            files['复习/SAB考前答题手册.md' if formal else '复习/SAB综合背诵.md']=sab
+            if formal and main: files['练习/闭卷抽查.md']=exam.recall(main)
         if no_progress:
             intro='分享版从空白进度开始，可在学习时建立自己的档案。'
         else:
@@ -600,7 +640,7 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
                 links.append(f'- [{label}]({quote(name)})')
             intro='个人版。先接续已有记录。\n\n'+'\n'.join(links)
         files['START_HERE.md']=files['START_HERE.md'].replace('## 第一次带学和续学',intro+'\n\n## 第一次带学和续学')
-        chapter_files(files,c,docs,cards,package)
+        chapter_files(files,c,docs,cards,package,manual)
         if decks:
             links=[]
             for name,p in decks.items():
@@ -611,18 +651,17 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
         else:
             files['课程总览.md']+='\n\n本包未附课件目录。如需核对原页，请查看另附资料或向用户索取相关页。'
         files['证据/依据.md']='\n\n'.join(describe(x,'A') for x in items)
-        exercises=[x for x in items if major(x)]
-        if exercises:
+        if manual and main:
             files['练习/题库.md']='\n\n'.join(
                 '## '+x['level']+' · '+x['title']+'\n\n'+exam.practice_text(x)+
-                ('\n\n待核　'+x['pending'] if x.get('pending') else '') for x in exercises)
-        else:
+                ('\n\n待核　'+x['pending'] if x.get('pending') else '') for x in main)
+        elif manual:
             files['练习/题库.md']='暂无可直接练习的 SAB 题目，请先查看课程总览和已有资料。'
         # Older tools read the immutable export snapshot at the root.
         files['学习进度.json']=snapshot
         files['知识点索引.json']=json.dumps([{k:x[k] for k in
             ['id','qid','kind','revision','legacy_revisions','title','chapter','chapters','lessons','topic','sources','level','type','exam','pending','forecast','teacher_hints','sprint'] if k in x}
-            for x in visible],ensure_ascii=False,indent=2)
+            for x in items],ensure_ascii=False,indent=2)
         for name,data in images.items(): files['图片/'+name]=data
         if extras and package!='C': raise ValueError('完整包才接受附加资料')
         for f in extras:
@@ -631,6 +670,7 @@ def create(root,depth=None,package=None,formats='zip,html',progress=None,persona
             dest='附录/'+src.name
             if dest in files: raise ValueError('附录重名')
             if src not in decks.values(): files[dest]=src
+        files['课程资料.md']=source_index(files)
         buf=io.BytesIO()
         with zipfile.ZipFile(buf,'w',compression=zipfile.ZIP_DEFLATED) as z:
             for name,value in files.items():
@@ -658,7 +698,7 @@ if __name__=='__main__':
     cli=argparse.ArgumentParser()
     cli.add_argument('root',type=Path)
     for k in ['depth','package']: cli.add_argument('--'+k,choices=list('ABC'))
-    cli.add_argument('--formats',default='zip,html')
+    cli.add_argument('--formats',default='zip')
     cli.add_argument('--progress',type=Path)
     cli.add_argument('--learner-dir',type=Path,help='采用已核对的个人学习目录，含自定义记录和相关附件')
     cli.add_argument('--same-learner',action='store_true',help='已核实另行指定的进度与档案属于同一位学生')

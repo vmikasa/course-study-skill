@@ -102,7 +102,7 @@ class Exam(unittest.TestCase):
             self.assertEqual(index['KA']['revision'],state['items']['KA']['revision'])
             self.assertEqual(z.read('个人学习/我的学习档案.md'),b'PRIVATE-LEARNER')
             self.assertEqual(json.loads(z.read('个人学习/进度.json')),state)
-        shared=create(self.root,no_progress=True)
+        shared=create(self.root,no_progress=True,formats='zip,html')
         with zipfile.ZipFile(next(shared.glob('*.zip'))) as z:
             self.assertEqual(json.loads(z.read('学习进度.json')),dict(version=1,course=c['id'],items={}))
             for n in z.namelist(): self.assertNotIn(b'PRIVATE-',z.read(n))
@@ -132,7 +132,7 @@ class Exam(unittest.TestCase):
         self.cards[0]['images']=[dict(role=k,path='plot.png',caption=t) for k,t in
                                  [('question','已知条件'),('answer','解题批注'),('reference','延伸资料')]]
         self.publish()
-        folder=create(self.root)
+        folder=create(self.root,formats='zip,html')
         with zipfile.ZipFile(next(folder.glob('*.zip'))) as z:
             for name in ['练习/题库.md','章节/01/教学资料.md','复习/SAB考前答题手册.md']:
                 text=z.read(name).decode()
@@ -192,7 +192,7 @@ class Exam(unittest.TestCase):
         self.p['inputs']=read(d)['inputs']
         self.publish()
         for mode in 'ABC':
-            out=create(self.root,package=mode)
+            out=create(self.root,package=mode,formats='zip,html')
             with zipfile.ZipFile(next(out.glob('*.zip'))) as z:
                 places=[n for n in z.namelist() if raw.encode() in z.read(n)]
                 self.assertEqual(places,[] if mode=='A' else ['课堂原话/L.md'])
@@ -205,7 +205,7 @@ class Exam(unittest.TestCase):
         self.p['inputs']=syn.inputs(self.root)[2]
         self.p['chapters'][0]['practice_tip']='还可以练一次画图。'
         self.publish()
-        out=create(self.root)
+        out=create(self.root,formats='zip,html')
         with zipfile.ZipFile(next(out.glob('*.zip'))) as z:
             self.assertIn('00:03:02\nExtra全文。',z.read('课堂原话/Extra.md').decode())
             self.assertIn('Extra随课批注',z.read('课堂原话/Extra.md').decode())
@@ -377,7 +377,7 @@ class Exam(unittest.TestCase):
         write(self.root/'00_课程档案/进度.json',progress)
         self.cards[0]['points'].append('写出平均数单位')
         self.publish()
-        db=database(create(self.root,personal=True))
+        db=database(create(self.root,personal=True,formats='zip,html'))
         self.assertEqual([x['level'] for x in db['cards']],list('SAB'))
         self.assertNotEqual(db['cards'][0]['revision'],cards['KS']['revision'])
         self.assertEqual(read(syn.prepare(self.root)['draft'])['topics'],self.p['topics'])

@@ -68,7 +68,7 @@ class Refresh(unittest.TestCase):
         self.cards[0].update(pending='题设缺少条件',answer='有疑问的答案')
         self.cards[1].update(pending='是否还考待确认',pending_scope='考试')
         self.assertEqual(self.publish()['exam']['各档']['S']['题数'],0)
-        out=create(self.root)
+        out=create(self.root,formats='zip,html')
         rows={c['id']:c for c in database(out)['cards']}
         self.assertEqual(rows['KS']['kind'],'待查问题')
         self.assertNotIn('answer',rows['KS'])
@@ -105,7 +105,7 @@ class Refresh(unittest.TestCase):
 
     def test_rank_and_answer_change_separately(self):
         self.publish()
-        x=next(v for v in database(create(self.root))['cards'] if v['id']=='KS')
+        x=next(v for v in database(create(self.root,formats='zip,html'))['cards'] if v['id']=='KS')
         self.assertIn(revision(dict(x,level='A+'),legacy=True),x['legacy_revisions'])
         self.assertEqual(revision(dict(x,basis='新通知',level='A+')),x['revision'])
         for field in ('goal','question','answer','points','images'):

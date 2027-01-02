@@ -35,7 +35,7 @@ class Learner(unittest.TestCase):
         write(self.folder/'聊天记录.md','LOCAL-ONLY')
         write(self.folder/'配置.txt',r'X:\LOCAL-ONLY')
         for size in 'ABC':
-            out=create(self.root,package=size)
+            out=create(self.root,package=size,formats='zip,html')
             files=self.contents(out)
             self.assertIn('个人版',next(out.glob('*.zip')).name)
             for name in ('我的学习档案.md','我的补充需求.md','进度.json'):
@@ -46,19 +46,19 @@ class Learner(unittest.TestCase):
             self.assertNotIn('目标 85',next(out.glob('*.html')).read_text('utf8'))
 
     def test_new_agreement_alone_generates_new_package(self):
-        old=create(self.root)
+        old=create(self.root,formats='zip,html')
         write(self.folder/'我的补充需求.md','只问选择依据')
-        new=create(self.root)
+        new=create(self.root,formats='zip,html')
         self.assertNotEqual(old,new)
         self.assertTrue(synthesis.status(self.root)['current'])
-        self.assertEqual(new,create(self.root))
+        self.assertEqual(new,create(self.root,formats='zip,html'))
         self.assertIn('先出题',self.contents(old)['个人学习/我的补充需求.md'].decode())
         self.assertEqual(self.contents(new)['个人学习/我的补充需求.md'].decode(),'只问选择依据')
         self.assertEqual(database(old)['cards'],database(new)['cards'])
 
     def test_selected_directory_is_authoritative(self):
         write(self.external/'我的学习档案.md','新学习者')
-        out=create(self.root,learner_dir=self.external)
+        out=create(self.root,learner_dir=self.external,formats='zip,html')
         self.assertNotIn(b'PRIVATE-',b''.join(self.contents(out).values()))
         self.assertNotIn('handoffs',database(out)['progress'])
         new=dict(self.state,handoffs={'统计':'继续下一题'})
@@ -73,7 +73,7 @@ class Learner(unittest.TestCase):
             create(self.root,learner_dir=self.external,progress=self.folder/'进度.json')
 
     def test_share_and_conflicting_parameters(self):
-        shared=create(self.root,no_progress=True)
+        shared=create(self.root,no_progress=True,formats='zip,html')
         files=self.contents(shared)
         self.assertIn('分享版',next(shared.glob('*.zip')).name)
         self.assertFalse(any(n.startswith('个人学习/') for n in files))

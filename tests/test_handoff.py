@@ -156,7 +156,7 @@ $$ [原题](题.md)
             if changed: card['points'].append('说明样本数量')
             write(self.draft,plan)
             synthesis.publish(self.root,self.draft)
-            result=self.package()
+            result=self.package(formats='zip,html')
             with zipfile.ZipFile(result) as z:
                 self.assertEqual(json.loads(z.read('个人学习/进度.json')),self.state)
                 index=json.loads(z.read('知识点索引.json'))

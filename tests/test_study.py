@@ -51,8 +51,8 @@ class Workspace(unittest.TestCase):
         for p in [folder.parent/'教材.pdf',folder/'~$动画.pptx',folder/'私记.md',
                   folder/'原片.mp4',folder/'草稿/旧版.pdf',folder/'.旧版.pdf']:
             write(p,b'PRIVATE-CANARY')
-        out=create(self.root)
-        self.assertEqual(out,create(self.root))
+        out=create(self.root,formats='zip,html')
+        self.assertEqual(out,create(self.root,formats='zip,html'))
         self.assertNotIn('蓝框中的观测值',next(out.glob('*.html')).read_text('utf8'))
         for path in [out,create(self.root,package='C',extras=[deck])]:
             with zipfile.ZipFile(next(path.glob('*.zip'))) as z:
@@ -92,7 +92,7 @@ class Workspace(unittest.TestCase):
         text='读图摘记　第四根柱最高，单位未标明。'
         record['cards'][0]['images'][0]['text']=text
         write(src,record)
-        out=create(self.root)
+        out=create(self.root,formats='zip,html')
         self.assertIn(text,next(out.glob('*.html')).read_text('utf8'))
         with zipfile.ZipFile(next(out.glob('*.zip'))) as z:
             self.assertIn(text,z.read('章节/02/教学资料.md').decode('utf8'))
@@ -107,7 +107,7 @@ class Workspace(unittest.TestCase):
         doc=read(f)
         doc['cards'][0]['answer']='修订答案 </script><script>alert(1)</script>'
         write(f,doc)
-        revised=create(self.root,personal=True)
+        revised=create(self.root,personal=True,formats='zip,html')
         self.assertNotEqual(out,revised)
         self.assertNotEqual(cards['K1']['revision'],load_course(self.root)[2]['K1']['revision'])
         html=next(revised.glob('*.html')).read_text('utf8')

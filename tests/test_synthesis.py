@@ -77,7 +77,7 @@ class CourseSynthesis(unittest.TestCase):
         t['cards']=[question(),dict(id='draw',kind='范围线索',title='不必手绘',chapter='读图',
                        level='D',exclusion='只免手绘',sources=['B/K'],evidence=['通知第 2 条'])]
         self.approve()
-        out=create(self.r)
+        out=create(self.r,formats='zip,html')
         card=next(x for x in database(out)['cards'] if x['id']=='draw')
         self.assertEqual(card['chapters'],['读图'])
         self.assertEqual(card['lessons'],['B'])
@@ -96,12 +96,12 @@ class CourseSynthesis(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'综合条目'): self.approve()
         t['pending']='录音末句缺失'
         self.approve()
-        db=database(create(self.r))
+        db=database(create(self.r,formats='zip,html'))
         self.assertEqual(db['cards'][0]['kind'],'待查问题')
         self.assertNotIn('answer',db['cards'][0])
         t['cards']=[question(level='S',exclusion='只排除证明')]
         self.approve()
-        self.assertEqual(database(create(self.r))['cards'][0]['pending'],t['pending'])
+        self.assertEqual(database(create(self.r,formats='zip,html'))['cards'][0]['pending'],t['pending'])
         t['level']='D'
         with self.assertRaisesRegex(ValueError,'排除范围'): self.approve()
 
@@ -159,7 +159,7 @@ class CourseSynthesis(unittest.TestCase):
         self.assertEqual(ts[0]['sources'],['A'])
         ts[0]['summary']='关于均值的补充资料'
         self.approve()
-        db=database(create(self.r))
+        db=database(create(self.r,formats='zip,html'))
         self.assertEqual({x['chapter'] for x in db['cards']},{'第一章','第二章','统计'})
         self.assertEqual(len([x for x in db['cards'] if x['kind']=='资料']),1)
         self.assertNotIn('inputs',db['roadmap'])

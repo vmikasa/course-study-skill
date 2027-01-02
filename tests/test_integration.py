@@ -86,7 +86,7 @@ class Integration(unittest.TestCase):
         plan.update(overview='只练定义')
         write(path,plan)
         synthesis.publish(self.root,path)
-        with zipfile.ZipFile(next(create(self.root).glob('*.zip'))) as z:
+        with zipfile.ZipFile(next(create(self.root,formats='zip,html').glob('*.zip'))) as z:
             self.assertIn('不考推导',z.read('课堂原话/L1.md').decode())
             manual=z.read('复习/SAB考前答题手册.md').decode()
             self.assertIn('中位数如何定义',manual)

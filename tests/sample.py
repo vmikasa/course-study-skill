@@ -57,7 +57,7 @@ def sample(root):
     from evidence import see,reconcile
     see(root,'02_课件与教材/图一.png','第四根最高，未给纵轴刻度。')
     reconcile(root,'K4','仅图','未提供教师音频。','按共同基线比柱高。')
-    return create(root)
+    return create(root,formats='zip,html')
 
 if __name__=='__main__':
     print(sample(Path(sys.argv[1])))
